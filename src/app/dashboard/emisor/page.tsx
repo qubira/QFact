@@ -1,10 +1,11 @@
 import { redirect } from "next/navigation";
 import { obtenerSesionActual } from "@/lib/auth/sesionActual";
 import { obtenerEmisorActual } from "@/lib/auth/emisorActual";
-import { listarHomologaciones, listarSeries } from "@/server/tenants/emisores";
+import { listarHomologaciones, listarSeries, tieneCredencialSol } from "@/server/tenants/emisores";
 import { obtenerInfoCertificadoActivo } from "@/server/tenants/certificados";
 import { EstadoHomologacionBadge } from "./EstadoHomologacionBadge";
 import { SubirCertificadoForm } from "./SubirCertificadoForm";
+import { RegistrarCredencialSolForm } from "./RegistrarCredencialSolForm";
 import { CertificadoVencimientoBanner } from "../CertificadoVencimientoBanner";
 
 export default async function EmisorPage() {
@@ -18,10 +19,11 @@ export default async function EmisorPage() {
     return <p className="text-sm text-gray-600">No hay un emisor registrado para tu cuenta.</p>;
   }
 
-  const [homologaciones, series, certificado] = await Promise.all([
+  const [homologaciones, series, certificado, credencialSolConfigurada] = await Promise.all([
     listarHomologaciones(emisor.id),
     listarSeries(emisor.id),
     obtenerInfoCertificadoActivo(emisor.id),
+    tieneCredencialSol(emisor.id),
   ]);
 
   const certificadoVigente = certificado ? certificado.fechaVencimiento > new Date() : false;
@@ -93,6 +95,20 @@ export default async function EmisorPage() {
           <p className="mb-4 text-sm text-gray-500">No hay un certificado cargado todavía.</p>
         )}
         <SubirCertificadoForm />
+      </section>
+
+      <section className="rounded-lg border border-gray-200 bg-white p-4">
+        <h2 className="mb-3 text-sm font-semibold text-gray-900">Credenciales SOL</h2>
+        <p className="mb-4 text-sm text-gray-700">
+          {credencialSolConfigurada ? (
+            <span className="text-green-700">Configuradas.</span>
+          ) : (
+            <span className="text-red-700">
+              No configuradas — sin esto no se puede enviar ningún comprobante a SUNAT.
+            </span>
+          )}
+        </p>
+        <RegistrarCredencialSolForm />
       </section>
     </div>
   );

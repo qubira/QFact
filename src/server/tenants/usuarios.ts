@@ -8,9 +8,10 @@ import { RolUsuario } from "@/generated/prisma/client";
 // afuera — un usuario de plataforma no se crea desde este flujo.
 export type RolAsignableEnTenant = Extract<RolUsuario, "TENANT_ADMIN" | "OPERADOR" | "LECTURA">;
 
-function generarPasswordTemporal(): string {
-  // Legible (sin caracteres ambiguos) y suficientemente largo para un uso
-  // único de "cámbiala ahora" — no está pensado para durar.
+// Legible y suficientemente largo para un uso único de "cámbiala ahora" — no
+// está pensado para durar. Exportado porque también lo usa altaTenant.ts al
+// crear el primer TENANT_ADMIN de un cliente nuevo.
+export function generarPasswordTemporal(): string {
   return randomBytes(9).toString("base64url");
 }
 

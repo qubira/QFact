@@ -74,6 +74,13 @@ export async function registrarCredencialSol(emisorId: string, usuarioSol: strin
   });
 }
 
+// Solo si existen — nunca devuelve el secreto en sí (eso solo se descifra en
+// memoria justo antes de firmar/enviar, ver server/comprobantes/enviarComprobante.ts).
+export async function tieneCredencialSol(emisorId: string): Promise<boolean> {
+  const registro = await prisma.emisorCredencialSol.findUnique({ where: { emisorId }, select: { updatedAt: true } });
+  return registro !== null;
+}
+
 export async function crearSerie(emisorId: string, tipoComprobante: TipoComprobante, serie: string) {
   return prisma.serie.create({ data: { emisorId, tipoComprobante, serie } });
 }

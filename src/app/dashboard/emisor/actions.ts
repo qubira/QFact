@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { obtenerSesionActual } from "@/lib/auth/sesionActual";
 import { obtenerEmisorActual } from "@/lib/auth/emisorActual";
 import { registrarCertificado } from "@/server/tenants/certificados";
+import { registrarCredencialSol } from "@/server/tenants/emisores";
 
 export interface SubirCertificadoState {
   error?: string;
@@ -51,6 +52,38 @@ export async function subirCertificadoAction(
   } catch (error) {
     return { error: error instanceof Error ? error.message : "Error al registrar el certificado" };
   }
+
+  revalidatePath("/dashboard/emisor");
+  return { ok: true };
+}
+
+export interface RegistrarCredencialSolState {
+  error?: string;
+  ok?: boolean;
+}
+
+export async function registrarCredencialSolAction(
+  _prevState: RegistrarCredencialSolState,
+  formData: FormData,
+): Promise<RegistrarCredencialSolState> {
+  const sesion = await obtenerSesionActual();
+  if (!sesion?.tenantId) {
+    return { error: "Sesión inválida" };
+  }
+
+  const emisor = await obtenerEmisorActual(sesion.tenantId);
+  if (!emisor) {
+    return { error: "No hay un emisor registrado para tu cuenta" };
+  }
+
+  const usuarioSol = String(formData.get("usuarioSol") ?? "").trim();
+  const claveSol = String(formData.get("claveSol") ?? "");
+
+  if (!usuarioSol || !claveSol) {
+    return { error: "Completa usuario y clave SOL" };
+  }
+
+  await registrarCredencialSol(emisor.id, usuarioSol, claveSol);
 
   revalidatePath("/dashboard/emisor");
   return { ok: true };
