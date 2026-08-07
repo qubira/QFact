@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { prisma } from "@/server/db/client";
 import { EstadoComprobante, Prisma, TipoComprobante } from "@/generated/prisma/client";
-import { SerieNoEncontradaError } from "@/server/errors";
+import { SerieNoEncontradaError, DocumentoReferenciaInvalidoError } from "@/server/errors";
 import { registrarEmisionEnConteoMensual } from "@/server/billing/conteoMensual";
 import { registrarUsoMensualTenant } from "@/server/billing/tenantUsoMensual";
 import { calcularTotales } from "./calculos";
@@ -15,22 +15,40 @@ const itemSchema = z.object({
   tipoAfectacionIgv: z.string().min(1),
 });
 
-const crearComprobanteSchema = z.object({
-  emisorId: z.string().min(1),
-  tipoComprobante: z.nativeEnum(TipoComprobante),
-  serie: z.string().min(1),
-  fechaEmision: z.date(),
-  moneda: z.string().default("PEN"),
-  cliente: z.object({
-    tipoDoc: z.string().min(1),
-    numDoc: z.string().min(1),
-    razonSocial: z.string().min(1),
-  }),
-  items: z.array(itemSchema).min(1),
-  // Notas de crédito/débito: comprobante que están afectando y motivo (catálogo 09/10).
-  documentoReferenciaId: z.string().optional(),
-  motivoNota: z.string().optional(),
-});
+const crearComprobanteSchema = z
+  .object({
+    emisorId: z.string().min(1),
+    tipoComprobante: z.nativeEnum(TipoComprobante),
+    serie: z.string().min(1),
+    fechaEmision: z.date(),
+    moneda: z.string().default("PEN"),
+    cliente: z.object({
+      tipoDoc: z.string().min(1),
+      numDoc: z.string().min(1),
+      razonSocial: z.string().min(1),
+    }),
+    items: z.array(itemSchema).min(1),
+    // Notas de crédito/débito: comprobante que están afectando y motivo (catálogo 09/10).
+    documentoReferenciaId: z.string().optional(),
+    motivoNota: z.string().optional(),
+  })
+  // Bug real que esto previene: sin este refine, POST /api/v1/comprobantes
+  // podía crear una Nota de Crédito/Débito sin referencia — el comprobante
+  // se creaba igual (BORRADOR, correlativo ya consumido) y recién fallaba
+  // más tarde al generar el XML (discrepancyResponseYReferencia exige estos
+  // campos), dejando el comprobante atascado en BORRADOR para siempre: no
+  // hay botón de "reintentar firmar" en ningún lado, solo "reintentar
+  // enviar" para FIRMADO. Ahora se rechaza antes de reservar el correlativo.
+  .refine(
+    (data) => {
+      const esNota = data.tipoComprobante === TipoComprobante.NOTA_CREDITO || data.tipoComprobante === TipoComprobante.NOTA_DEBITO;
+      return !esNota || (!!data.documentoReferenciaId && !!data.motivoNota);
+    },
+    {
+      message: "Nota de Crédito/Débito requiere documentoReferenciaId y motivoNota",
+      path: ["documentoReferenciaId"],
+    },
+  );
 
 export type CrearComprobanteInput = z.input<typeof crearComprobanteSchema>;
 
@@ -55,6 +73,17 @@ async function crearComprobanteEnTransaccion(
 
   if (!serie || !serie.activo) {
     throw new SerieNoEncontradaError(data.emisorId, data.tipoComprobante, data.serie);
+  }
+
+  // Para Notas de Crédito/Débito: el documento referenciado debe existir, ser
+  // del mismo emisor, y estar ACEPTADO — antes de reservar nada. El refine
+  // del schema ya garantiza que documentoReferenciaId viene presente para
+  // estos dos tipos.
+  if (data.documentoReferenciaId) {
+    const referenciado = await tx.comprobante.findUnique({ where: { id: data.documentoReferenciaId } });
+    if (!referenciado || referenciado.emisorId !== data.emisorId || referenciado.estado !== EstadoComprobante.ACEPTADO) {
+      throw new DocumentoReferenciaInvalidoError(data.documentoReferenciaId);
+    }
   }
 
   // Gate del límite 500/mes antes de reservar correlativo — si ya se superó,

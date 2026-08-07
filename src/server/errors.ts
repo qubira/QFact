@@ -7,6 +7,16 @@ export class SerieNoEncontradaError extends DominioError {
   }
 }
 
+export class DocumentoReferenciaInvalidoError extends DominioError {
+  constructor(documentoReferenciaId: string) {
+    super(
+      `El comprobante referenciado ${documentoReferenciaId} no existe, no es de este emisor, ` +
+        `o no está en estado ACEPTADO — una Nota de Crédito/Débito solo puede afectar un comprobante ya aceptado por SUNAT`,
+    );
+    this.name = "DocumentoReferenciaInvalidoError";
+  }
+}
+
 export class LimiteMensualSuperadoError extends DominioError {
   constructor(emisorId: string, anio: number, mes: number) {
     super(

@@ -26,6 +26,10 @@ const bodySchema = z.object({
     razonSocial: z.string().min(1),
   }),
   items: z.array(itemSchema).min(1),
+  // Requeridos si tipoComprobante es NOTA_CREDITO/NOTA_DEBITO — validado en
+  // server/comprobantes/crearComprobante.ts, no acá (una sola fuente de verdad).
+  documentoReferenciaId: z.string().optional(),
+  motivoNota: z.string().optional(),
 });
 
 // POST /api/v1/comprobantes — crea, firma y envía a SUNAT en una sola
@@ -56,6 +60,8 @@ export async function POST(request: Request) {
       moneda: data.moneda,
       cliente: data.cliente,
       items: data.items,
+      documentoReferenciaId: data.documentoReferenciaId,
+      motivoNota: data.motivoNota,
     });
     const comprobanteId = resultado.comprobante.id;
 

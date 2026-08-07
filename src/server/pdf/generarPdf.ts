@@ -4,6 +4,7 @@ import { formatearFechaPeru } from "@/lib/fechaPeru";
 import { TipoComprobante } from "@/generated/prisma/client";
 import type { ComprobanteXmlInput } from "@/server/sunat/ubl";
 import { montoEnLetras } from "@/server/sunat/ubl/montoEnLetras";
+import { idDocumento } from "@/server/sunat/ubl/comun";
 import { construirContenidoQr } from "./qrContent";
 
 const NOMBRE_DOCUMENTO: Record<TipoComprobante, string> = {
@@ -80,6 +81,29 @@ export async function generarPdfComprobante(data: ComprobanteXmlInput, hashDiges
       .text("Moneda:", xIzq + anchoUtil - 180, y, { width: 100 })
       .font("Helvetica")
       .text(data.moneda, xIzq + anchoUtil - 80, y);
+
+    // --- Documento que afecta (solo Nota de Crédito/Débito) ---
+    // Bug real que esto corrige: el PDF de una nota no mostraba a qué
+    // comprobante afectaba ni el motivo, aunque el dato ya viajaba en el
+    // XML (cac:DiscrepancyResponse) — quien recibe el papel no tenía forma
+    // de saber qué se estaba anulando/ajustando sin abrir el XML.
+    if (data.documentoReferencia) {
+      y += 14;
+      doc
+        .font("Helvetica-Bold")
+        .fontSize(9)
+        .text(
+          `Documento que afecta: ${idDocumento(data.documentoReferencia.serie, data.documentoReferencia.correlativo)}`,
+          xIzq,
+          y,
+          { width: anchoUtil },
+        );
+      y += 12;
+      doc
+        .font("Helvetica")
+        .fontSize(8)
+        .text(`Motivo: ${data.motivoDescripcion ?? data.motivoCodigo ?? ""}`, xIzq, y, { width: anchoUtil });
+    }
 
     y += 24;
 
