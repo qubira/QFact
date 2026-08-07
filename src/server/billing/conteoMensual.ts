@@ -1,4 +1,5 @@
 import type { Prisma } from "@/generated/prisma/client";
+import { prisma } from "@/server/db/client";
 import { LimiteMensualSuperadoError } from "@/server/errors";
 
 // Límite duro de SEE-SFS: 500 comprobantes/mes por RUC.
@@ -38,5 +39,37 @@ export async function registrarEmisionEnConteoMensual(
   return {
     cantidadEmitida: actualizado.cantidadEmitida,
     alerta: actualizado.cantidadEmitida >= actualizado.umbralAlerta,
+  };
+}
+
+export interface ConteoMensualActual {
+  cantidadEmitida: number;
+  umbralAlerta: number;
+  limite: number;
+  alerta: boolean;
+  agotado: boolean;
+}
+
+// Solo lectura, para mostrar en el panel — no reserva nada. Si todavía no
+// hay ningún comprobante emitido este mes, no existe la fila y se devuelve
+// el estado en cero (sin crearla: no tiene sentido persistir un conteo de 0
+// solo por consultarlo).
+export async function obtenerConteoMensualActual(emisorId: string, fecha: Date = new Date()): Promise<ConteoMensualActual> {
+  const anio = fecha.getUTCFullYear();
+  const mes = fecha.getUTCMonth() + 1;
+
+  const conteo = await prisma.conteoMensualEmisor.findUnique({
+    where: { emisorId_anio_mes: { emisorId, anio, mes } },
+  });
+
+  const cantidadEmitida = conteo?.cantidadEmitida ?? 0;
+  const umbralAlerta = conteo?.umbralAlerta ?? UMBRAL_ALERTA_DEFAULT;
+
+  return {
+    cantidadEmitida,
+    umbralAlerta,
+    limite: LIMITE_MENSUAL_SEE_SFS,
+    alerta: cantidadEmitida >= umbralAlerta,
+    agotado: cantidadEmitida >= LIMITE_MENSUAL_SEE_SFS,
   };
 }

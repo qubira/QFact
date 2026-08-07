@@ -32,6 +32,9 @@ export default async function AdminLayout({ children }: { children: React.ReactN
             <Link href="/admin/facturacion" className="text-gray-700 hover:text-gray-900">
               Facturación
             </Link>
+            <Link href="/admin/emisores" className="text-gray-700 hover:text-gray-900">
+              Emisores
+            </Link>
             <form action={logoutAction}>
               <button type="submit" className="text-gray-500 hover:text-gray-900">
                 Salir

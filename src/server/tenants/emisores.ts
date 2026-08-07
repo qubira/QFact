@@ -1,5 +1,5 @@
 import { prisma } from "@/server/db/client";
-import { AmbienteSunat, TipoComprobante } from "@/generated/prisma/client";
+import { AmbienteSunat, TipoComprobante, EstadoHomologacion } from "@/generated/prisma/client";
 import { cifrarSecreto } from "./crypto";
 
 export interface CrearTenantInput {
@@ -86,4 +86,28 @@ export async function listarHomologaciones(emisorId: string) {
 
 export async function listarSeries(emisorId: string) {
   return prisma.serie.findMany({ where: { emisorId }, orderBy: { tipoComprobante: "asc" } });
+}
+
+// Acción de plataforma: QUBIRA marca el avance de homologación cuando SUNAT
+// lo confirma (proceso externo, manual). No la puede tocar el propio tenant.
+export async function actualizarHomologacion(
+  emisorId: string,
+  tipoComprobante: TipoComprobante,
+  estado: EstadoHomologacion,
+) {
+  return prisma.emisorHomologacion.update({
+    where: { emisorId_tipoComprobante: { emisorId, tipoComprobante } },
+    data: {
+      estado,
+      fechaHomologacion: estado === EstadoHomologacion.HOMOLOGADO ? new Date() : null,
+    },
+  });
+}
+
+// Para el panel de plataforma: todos los emisores de todos los tenants.
+export async function listarTodosLosEmisores() {
+  return prisma.emisor.findMany({
+    include: { tenant: true, homologaciones: { orderBy: { tipoComprobante: "asc" } } },
+    orderBy: { createdAt: "asc" },
+  });
 }

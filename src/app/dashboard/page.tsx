@@ -4,6 +4,7 @@ import { obtenerSesionActual } from "@/lib/auth/sesionActual";
 import { obtenerEmisorPrincipal } from "@/server/tenants/emisores";
 import { prisma } from "@/server/db/client";
 import { EstadoBadge } from "./EstadoBadge";
+import { ConteoMensualBanner } from "./ConteoMensualBanner";
 
 export default async function DashboardPage() {
   const sesion = await obtenerSesionActual();
@@ -38,6 +39,8 @@ export default async function DashboardPage() {
           + Nuevo comprobante
         </Link>
       </div>
+
+      <ConteoMensualBanner emisorId={emisor.id} />
 
       <div className="overflow-hidden rounded-lg border border-gray-200 bg-white">
         <table className="min-w-full divide-y divide-gray-200 text-sm">
