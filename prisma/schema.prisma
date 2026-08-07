@@ -1,0 +1,353 @@
+// QubiraFact — esquema de datos inicial (Fase 1)
+// Revisar antes de correr `prisma migrate dev`.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum RolUsuario {
+  PLATFORM_ADMIN // usuario interno de QUBIRA, sin tenantId
+  TENANT_ADMIN
+  OPERADOR
+  LECTURA
+}
+
+enum EstadoTenant {
+  ACTIVO
+  SUSPENDIDO
+}
+
+enum AmbienteSunat {
+  BETA
+  PRODUCCION
+}
+
+enum EstadoEmisor {
+  ACTIVO
+  INACTIVO
+}
+
+enum TipoComprobante {
+  FACTURA
+  BOLETA
+  NOTA_CREDITO
+  NOTA_DEBITO
+}
+
+enum EstadoHomologacion {
+  PENDIENTE
+  EN_BETA
+  HOMOLOGADO
+}
+
+enum EstadoComprobante {
+  BORRADOR
+  FIRMADO
+  ENVIADO
+  ACEPTADO
+  RECHAZADO
+  OBSERVADO
+  ANULADO
+}
+
+enum EstadoFacturacionUso {
+  PENDIENTE
+  FACTURADO
+}
+
+// ---------------------------------------------------------------------------
+// Tenants / usuarios
+// ---------------------------------------------------------------------------
+
+model Tenant {
+  id              String       @id @default(cuid())
+  nombreComercial String
+  emailContacto   String
+  estado          EstadoTenant @default(ACTIVO)
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  usuarios      User[]
+  emisores      Emisor[]
+  suscripciones TenantSuscripcion[]
+  usosMensuales TenantUsoMensual[]
+
+  @@map("tenants")
+}
+
+model User {
+  id           String     @id @default(cuid())
+  tenantId     String? // null = usuario de plataforma (QUBIRA)
+  tenant       Tenant?    @relation(fields: [tenantId], references: [id])
+  email        String     @unique
+  passwordHash String
+  rol          RolUsuario @default(OPERADOR)
+  activo       Boolean    @default(true)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@index([tenantId])
+  @@map("users")
+}
+
+// ---------------------------------------------------------------------------
+// Emisores (RUC) y sus secretos (cifrados en reposo — envelope encryption)
+// ---------------------------------------------------------------------------
+
+model Emisor {
+  id              String        @id @default(cuid())
+  tenantId        String
+  tenant          Tenant        @relation(fields: [tenantId], references: [id])
+  ruc             String        @unique
+  razonSocial     String
+  nombreComercial String?
+  ubigeo          String
+  direccion       String
+  ambienteSunat   AmbienteSunat @default(BETA)
+  estado          EstadoEmisor  @default(ACTIVO)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  credencialSol    EmisorCredencialSol?
+  certificados     EmisorCertificado[]
+  homologaciones   EmisorHomologacion[]
+  series           Serie[]
+  comprobantes     Comprobante[]
+  conteosMensuales ConteoMensualEmisor[]
+  apiKeys          ApiKey[]
+
+  @@map("emisores")
+}
+
+// API keys para integraciones de terceros (no para el panel — eso usa sesión
+// de usuario). Se guarda solo el hash SHA-256; la clave en texto plano se
+// muestra una única vez al crearla.
+model ApiKey {
+  id        String    @id @default(cuid())
+  emisorId  String
+  emisor    Emisor    @relation(fields: [emisorId], references: [id])
+  nombre    String
+  claveHash String    @unique
+  prefijo   String // primeros caracteres visibles, para identificar la key en listados/logs
+  activa    Boolean   @default(true)
+  ultimoUso DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([emisorId])
+  @@map("api_keys")
+}
+
+// Credenciales SOL (WS-Security UsernameToken para billService)
+model EmisorCredencialSol {
+  id                String   @id @default(cuid())
+  emisorId          String   @unique
+  emisor            Emisor   @relation(fields: [emisorId], references: [id])
+  usuarioSolCifrado Bytes // AES-256-GCM, envuelto con la Master Key
+  claveSolCifrada   Bytes
+  keyVersion        Int // ver estrategia de rotación
+  updatedAt         DateTime @updatedAt
+
+  @@map("emisor_credenciales_sol")
+}
+
+// Certificado digital (.pfx) para firma XMLDSig — histórico, uno activo a la vez
+model EmisorCertificado {
+  id                   String   @id @default(cuid())
+  emisorId             String
+  emisor               Emisor   @relation(fields: [emisorId], references: [id])
+  pfxCifrado           Bytes
+  passwordCifrada      Bytes
+  keyVersion           Int
+  entidadCertificadora String
+  fechaEmision         DateTime
+  fechaVencimiento     DateTime
+  activo               Boolean  @default(true)
+  createdAt            DateTime @default(now())
+
+  @@index([emisorId, activo])
+  @@map("emisor_certificados")
+}
+
+// Gate Beta -> Producción por tipo de comprobante
+model EmisorHomologacion {
+  id                String             @id @default(cuid())
+  emisorId          String
+  emisor            Emisor             @relation(fields: [emisorId], references: [id])
+  tipoComprobante   TipoComprobante
+  estado            EstadoHomologacion @default(PENDIENTE)
+  fechaHomologacion DateTime?
+  updatedAt         DateTime           @updatedAt
+
+  @@unique([emisorId, tipoComprobante])
+  @@map("emisor_homologaciones")
+}
+
+// ---------------------------------------------------------------------------
+// Series / comprobantes
+// ---------------------------------------------------------------------------
+
+model Serie {
+  id                String          @id @default(cuid())
+  emisorId          String
+  emisor            Emisor          @relation(fields: [emisorId], references: [id])
+  tipoComprobante   TipoComprobante
+  serie             String // ej. F001, B001
+  correlativoActual Int             @default(0)
+  activo            Boolean         @default(true)
+  createdAt         DateTime        @default(now())
+
+  comprobantes Comprobante[]
+
+  @@unique([emisorId, tipoComprobante, serie])
+  @@map("series")
+}
+
+model Comprobante {
+  id              String          @id @default(cuid())
+  emisorId        String
+  emisor          Emisor          @relation(fields: [emisorId], references: [id])
+  serieId         String
+  serieRef        Serie           @relation(fields: [serieId], references: [id])
+  tipoComprobante TipoComprobante
+  serie           String // denormalizado para lectura rápida
+  correlativo     Int
+  fechaEmision    DateTime
+  moneda          String          @default("PEN")
+
+  clienteTipoDoc     String
+  clienteNumDoc      String
+  clienteRazonSocial String
+
+  subtotal Decimal @db.Decimal(12, 2)
+  igv      Decimal @db.Decimal(12, 2)
+  total    Decimal @db.Decimal(12, 2)
+
+  estado EstadoComprobante @default(BORRADOR)
+
+  xmlFirmado         String? // o Bytes si se prefiere comprimido
+  hashDigest         String?
+  ticket             String? // para flujo asíncrono (sendSummary, boleta)
+  cdrXml             Bytes?
+  cdrCodigoRespuesta String?
+  cdrDescripcion     String?
+
+  documentoReferenciaId String?
+  documentoReferencia   Comprobante?  @relation("NotaSobreComprobante", fields: [documentoReferenciaId], references: [id])
+  notasRelacionadas     Comprobante[] @relation("NotaSobreComprobante")
+  motivoNota            String?
+
+  pdfUrl String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  items   ComprobanteItem[]
+  eventos ComprobanteEvento[]
+
+  @@unique([emisorId, tipoComprobante, serie, correlativo])
+  @@index([emisorId, fechaEmision])
+  @@index([emisorId, estado])
+  @@map("comprobantes")
+}
+
+model ComprobanteItem {
+  id                String      @id @default(cuid())
+  comprobanteId     String
+  comprobante       Comprobante @relation(fields: [comprobanteId], references: [id])
+  numeroItem        Int
+  codigoProducto    String?
+  descripcion       String
+  unidadMedida      String
+  cantidad          Decimal     @db.Decimal(12, 3)
+  valorUnitario     Decimal     @db.Decimal(12, 3)
+  precioUnitario    Decimal     @db.Decimal(12, 3)
+  tipoAfectacionIgv String
+  igv               Decimal     @db.Decimal(12, 2)
+  totalItem         Decimal     @db.Decimal(12, 2)
+
+  @@map("comprobante_items")
+}
+
+// Bitácora de auditoría — clave para depurar rechazos/observaciones en homologación
+model ComprobanteEvento {
+  id             String             @id @default(cuid())
+  comprobanteId  String
+  comprobante    Comprobante        @relation(fields: [comprobanteId], references: [id])
+  estadoAnterior EstadoComprobante?
+  estadoNuevo    EstadoComprobante
+  detalle        Json?
+  createdAt      DateTime           @default(now())
+
+  @@index([comprobanteId])
+  @@map("comprobante_eventos")
+}
+
+// ---------------------------------------------------------------------------
+// Límite 500/mes SEE-SFS y billing interno
+// ---------------------------------------------------------------------------
+
+model ConteoMensualEmisor {
+  id              String   @id @default(cuid())
+  emisorId        String
+  emisor          Emisor   @relation(fields: [emisorId], references: [id])
+  anio            Int
+  mes             Int
+  cantidadEmitida Int      @default(0)
+  umbralAlerta    Int      @default(400)
+  updatedAt       DateTime @updatedAt
+
+  @@unique([emisorId, anio, mes])
+  @@map("conteos_mensuales_emisor")
+}
+
+model Plan {
+  id                       String  @id @default(cuid())
+  nombre                   String
+  comprobantesIncluidosMes Int
+  precio                   Decimal @db.Decimal(10, 2)
+  // Precio por comprobante adicional, más allá de comprobantesIncluidosMes.
+  // 0 = plan sin excedente permitido (hay que subir de plan al llegar al tope).
+  precioExcedente          Decimal @default(0) @db.Decimal(10, 2)
+  moneda                   String  @default("PEN")
+  activo                   Boolean @default(true)
+
+  suscripciones TenantSuscripcion[]
+
+  @@map("planes")
+}
+
+model TenantSuscripcion {
+  id          String    @id @default(cuid())
+  tenantId    String
+  tenant      Tenant    @relation(fields: [tenantId], references: [id])
+  planId      String
+  plan        Plan      @relation(fields: [planId], references: [id])
+  fechaInicio DateTime
+  fechaFin    DateTime?
+  estado      String    @default("ACTIVA")
+
+  @@index([tenantId])
+  @@map("tenant_suscripciones")
+}
+
+model TenantUsoMensual {
+  id                        String               @id @default(cuid())
+  tenantId                  String
+  tenant                    Tenant               @relation(fields: [tenantId], references: [id])
+  anio                      Int
+  mes                       Int
+  comprobantesEmitidosTotal Int                  @default(0)
+  estadoFacturacion         EstadoFacturacionUso @default(PENDIENTE)
+
+  @@unique([tenantId, anio, mes])
+  @@map("tenant_uso_mensual")
+}

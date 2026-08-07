@@ -1,0 +1,117 @@
+import { z } from "zod";
+import { prisma } from "@/server/db/client";
+import { EstadoComprobante, Prisma, TipoComprobante } from "@/generated/prisma/client";
+import { SerieNoEncontradaError } from "@/server/errors";
+import { registrarEmisionEnConteoMensual } from "@/server/billing/conteoMensual";
+import { registrarUsoMensualTenant } from "@/server/billing/tenantUsoMensual";
+import { calcularTotales } from "./calculos";
+
+const itemSchema = z.object({
+  codigoProducto: z.string().optional(),
+  descripcion: z.string().min(1),
+  unidadMedida: z.string().min(1),
+  cantidad: z.number().positive(),
+  valorUnitario: z.number().nonnegative(),
+  tipoAfectacionIgv: z.string().min(1),
+});
+
+const crearComprobanteSchema = z.object({
+  emisorId: z.string().min(1),
+  tipoComprobante: z.nativeEnum(TipoComprobante),
+  serie: z.string().min(1),
+  fechaEmision: z.date(),
+  moneda: z.string().default("PEN"),
+  cliente: z.object({
+    tipoDoc: z.string().min(1),
+    numDoc: z.string().min(1),
+    razonSocial: z.string().min(1),
+  }),
+  items: z.array(itemSchema).min(1),
+  // Notas de crédito/débito: comprobante que están afectando y motivo (catálogo 09/10).
+  documentoReferenciaId: z.string().optional(),
+  motivoNota: z.string().optional(),
+});
+
+export type CrearComprobanteInput = z.input<typeof crearComprobanteSchema>;
+
+export interface CrearComprobanteResultado {
+  comprobante: Awaited<ReturnType<typeof crearComprobanteEnTransaccion>>["comprobante"];
+  alertaLimiteMensual: boolean;
+}
+
+async function crearComprobanteEnTransaccion(
+  tx: Prisma.TransactionClient,
+  data: z.output<typeof crearComprobanteSchema>,
+) {
+  const serie = await tx.serie.findUnique({
+    where: {
+      emisorId_tipoComprobante_serie: {
+        emisorId: data.emisorId,
+        tipoComprobante: data.tipoComprobante,
+        serie: data.serie,
+      },
+    },
+  });
+
+  if (!serie || !serie.activo) {
+    throw new SerieNoEncontradaError(data.emisorId, data.tipoComprobante, data.serie);
+  }
+
+  // Gate del límite 500/mes antes de reservar correlativo — si ya se superó,
+  // no tiene sentido consumir un número de serie.
+  const conteo = await registrarEmisionEnConteoMensual(tx, data.emisorId, data.fechaEmision);
+
+  // Uso agregado del tenant (billing interno) — mismo criterio de "contar
+  // antes de reservar correlativo" que el límite SEE-SFS de arriba.
+  const emisor = await tx.emisor.findUniqueOrThrow({
+    where: { id: data.emisorId },
+    select: { tenantId: true },
+  });
+  await registrarUsoMensualTenant(tx, emisor.tenantId, data.fechaEmision);
+
+  const serieActualizada = await tx.serie.update({
+    where: { id: serie.id },
+    data: { correlativoActual: { increment: 1 } },
+  });
+
+  const totales = calcularTotales(data.items.map((item, index) => ({ ...item, numeroItem: index + 1 })));
+
+  const comprobante = await tx.comprobante.create({
+    data: {
+      emisorId: data.emisorId,
+      serieId: serie.id,
+      tipoComprobante: data.tipoComprobante,
+      serie: data.serie,
+      correlativo: serieActualizada.correlativoActual,
+      fechaEmision: data.fechaEmision,
+      moneda: data.moneda,
+      clienteTipoDoc: data.cliente.tipoDoc,
+      clienteNumDoc: data.cliente.numDoc,
+      clienteRazonSocial: data.cliente.razonSocial,
+      subtotal: totales.subtotal,
+      igv: totales.igv,
+      total: totales.total,
+      estado: EstadoComprobante.BORRADOR,
+      documentoReferenciaId: data.documentoReferenciaId,
+      motivoNota: data.motivoNota,
+      items: { create: totales.items },
+      eventos: {
+        create: {
+          estadoNuevo: EstadoComprobante.BORRADOR,
+          detalle: { origen: "creacion", conteoMensualEmisor: conteo.cantidadEmitida },
+        },
+      },
+    },
+    include: { items: true, eventos: true },
+  });
+
+  return { comprobante, alertaLimiteMensual: conteo.alerta };
+}
+
+// Caso de uso: crea un comprobante en estado BORRADOR con su correlativo ya
+// reservado. Todo ocurre en una sola transacción — si el límite mensual se
+// superó o la serie no existe, no se reserva ningún correlativo.
+export async function crearComprobante(input: CrearComprobanteInput): Promise<CrearComprobanteResultado> {
+  const data = crearComprobanteSchema.parse(input);
+  return prisma.$transaction((tx) => crearComprobanteEnTransaccion(tx, data));
+}

@@ -1,0 +1,153 @@
+// Seed del tenant/emisor/usuario de prueba usado para homologación en el
+// ambiente Beta de SUNAT (RUC 10764275981) antes de habilitar clientes reales.
+//
+// Idempotente: se puede correr varias veces sin duplicar nada.
+
+import "dotenv/config";
+import { prisma } from "@/server/db/client";
+import { TipoComprobante } from "@/generated/prisma/client";
+import {
+  crearTenant,
+  crearEmisor,
+  registrarCredencialSol,
+  crearSerie,
+  inicializarHomologaciones,
+} from "@/server/tenants/emisores";
+import { hashPassword } from "@/lib/auth/password";
+import { env } from "@/lib/env";
+
+const RUC_PRUEBA = "10764275981";
+const USUARIO_PRUEBA_EMAIL = "qubirasac@gmail.com";
+// Credencial de prueba del panel — es el emisor/tenant interno de homologación,
+// no un cliente real. Cambiar antes de invitar clientes reales.
+const USUARIO_PRUEBA_PASSWORD = "Qubira2026!";
+
+const ADMIN_EMAIL = "admin@qubira.pe";
+const ADMIN_PASSWORD = "QubiraAdmin2026!";
+
+const PLANES = [
+  { nombre: "Starter", comprobantesIncluidosMes: 100, precio: "49.00", precioExcedente: "0.80" },
+  { nombre: "Pro", comprobantesIncluidosMes: 300, precio: "119.00", precioExcedente: "0.60" },
+  { nombre: "Max", comprobantesIncluidosMes: 500, precio: "199.00", precioExcedente: "0" },
+] as const;
+
+const SERIES_POR_TIPO: Record<TipoComprobante, string> = {
+  [TipoComprobante.FACTURA]: "F001",
+  [TipoComprobante.BOLETA]: "B001",
+  [TipoComprobante.NOTA_CREDITO]: "FC01",
+  [TipoComprobante.NOTA_DEBITO]: "FD01",
+};
+
+async function sembrarTenantYEmisor(): Promise<{ tenantId: string; emisorId: string }> {
+  const existente = await prisma.emisor.findUnique({ where: { ruc: RUC_PRUEBA } });
+  if (existente) {
+    console.log(`Emisor de prueba RUC ${RUC_PRUEBA} ya existe (id=${existente.id}), no se vuelve a sembrar.`);
+    return { tenantId: existente.tenantId, emisorId: existente.id };
+  }
+
+  const tenant = await crearTenant({
+    nombreComercial: "QUBIRA S.A.C. (interno — homologación)",
+    emailContacto: USUARIO_PRUEBA_EMAIL,
+  });
+
+  const emisor = await crearEmisor({
+    tenantId: tenant.id,
+    ruc: RUC_PRUEBA,
+    razonSocial: "QUBIRA S.A.C.",
+    // TODO: reemplazar por el domicilio fiscal real antes de homologar.
+    ubigeo: "150101",
+    direccion: "Av. Ejemplo 123, Lima",
+    ambienteSunat: "BETA",
+  });
+
+  await registrarCredencialSol(emisor.id, env.sunat.betaUsuarioSol, env.sunat.betaClaveSol);
+
+  for (const [tipoComprobante, serie] of Object.entries(SERIES_POR_TIPO) as [TipoComprobante, string][]) {
+    await crearSerie(emisor.id, tipoComprobante, serie);
+  }
+
+  await inicializarHomologaciones(emisor.id, Object.values(TipoComprobante));
+
+  console.log(`Emisor de prueba creado: tenant=${tenant.id}, emisor=${emisor.id} (RUC ${RUC_PRUEBA}, ambiente BETA).`);
+  return { tenantId: tenant.id, emisorId: emisor.id };
+}
+
+async function sembrarUsuarioDePrueba(tenantId: string) {
+  const usuario = await prisma.user.upsert({
+    where: { email: USUARIO_PRUEBA_EMAIL },
+    create: {
+      tenantId,
+      email: USUARIO_PRUEBA_EMAIL,
+      passwordHash: hashPassword(USUARIO_PRUEBA_PASSWORD),
+      rol: "TENANT_ADMIN",
+    },
+    update: {},
+  });
+  console.log(`Usuario de prueba: ${usuario.email} (password: ${USUARIO_PRUEBA_PASSWORD})`);
+}
+
+// Usuario de plataforma (QUBIRA): tenantId null, ve facturación de todos los
+// tenants. Distinto del usuario de prueba de arriba, que es un TENANT_ADMIN
+// normal y solo ve su propio emisor.
+async function sembrarUsuarioAdmin() {
+  const admin = await prisma.user.upsert({
+    where: { email: ADMIN_EMAIL },
+    create: {
+      tenantId: null,
+      email: ADMIN_EMAIL,
+      passwordHash: hashPassword(ADMIN_PASSWORD),
+      rol: "PLATFORM_ADMIN",
+    },
+    update: {},
+  });
+  console.log(`Usuario admin de plataforma: ${admin.email} (password: ${ADMIN_PASSWORD})`);
+}
+
+async function sembrarPlanes(): Promise<Record<string, string>> {
+  const idsPorNombre: Record<string, string> = {};
+  for (const planInput of PLANES) {
+    const existente = await prisma.plan.findFirst({ where: { nombre: planInput.nombre } });
+    const plan =
+      existente ??
+      (await prisma.plan.create({
+        data: {
+          nombre: planInput.nombre,
+          comprobantesIncluidosMes: planInput.comprobantesIncluidosMes,
+          precio: planInput.precio,
+          precioExcedente: planInput.precioExcedente,
+        },
+      }));
+    idsPorNombre[planInput.nombre] = plan.id;
+  }
+  console.log(`Planes sembrados: ${Object.keys(idsPorNombre).join(", ")}`);
+  return idsPorNombre;
+}
+
+async function sembrarSuscripcion(tenantId: string, planId: string) {
+  const existente = await prisma.tenantSuscripcion.findFirst({ where: { tenantId, estado: "ACTIVA" } });
+  if (existente) {
+    console.log(`Tenant ${tenantId} ya tiene una suscripción activa (id=${existente.id}).`);
+    return;
+  }
+  await prisma.tenantSuscripcion.create({
+    data: { tenantId, planId, fechaInicio: new Date(), estado: "ACTIVA" },
+  });
+  console.log(`Suscripción creada: tenant=${tenantId}, plan=${planId}.`);
+}
+
+async function main() {
+  const { tenantId } = await sembrarTenantYEmisor();
+  await sembrarUsuarioDePrueba(tenantId);
+  await sembrarUsuarioAdmin();
+  const planIds = await sembrarPlanes();
+  await sembrarSuscripcion(tenantId, planIds["Pro"]);
+}
+
+main()
+  .catch((error) => {
+    console.error("Error al sembrar datos iniciales:", error);
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    await prisma.$disconnect();
+  });
