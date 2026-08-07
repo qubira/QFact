@@ -7,7 +7,7 @@ import { prisma } from "@/server/db/client";
 import { crearComprobante } from "@/server/comprobantes/crearComprobante";
 import { firmarComprobante } from "@/server/comprobantes/firmarComprobante";
 import { enviarComprobante } from "@/server/comprobantes/enviarComprobante";
-import { TipoComprobante } from "@/generated/prisma/client";
+import { EstadoComprobante, TipoComprobante } from "@/generated/prisma/client";
 
 export interface CrearComprobanteState {
   error?: string;
@@ -40,6 +40,20 @@ export async function crearComprobanteAction(
   const clienteTipoDoc = String(formData.get("clienteTipoDoc"));
   const clienteNumDoc = String(formData.get("clienteNumDoc"));
   const clienteRazonSocial = String(formData.get("clienteRazonSocial"));
+
+  const esNota = tipoComprobante === TipoComprobante.NOTA_CREDITO || tipoComprobante === TipoComprobante.NOTA_DEBITO;
+  const documentoReferenciaId = String(formData.get("documentoReferenciaId") ?? "") || undefined;
+  const motivoNota = String(formData.get("motivoNota") ?? "") || undefined;
+
+  if (esNota) {
+    if (!documentoReferenciaId || !motivoNota) {
+      return { error: "Selecciona el comprobante que afecta y el motivo" };
+    }
+    const referenciado = await prisma.comprobante.findUnique({ where: { id: documentoReferenciaId } });
+    if (!referenciado || referenciado.emisorId !== emisor.id || referenciado.estado !== EstadoComprobante.ACEPTADO) {
+      return { error: "El comprobante referenciado no es válido" };
+    }
+  }
 
   let items: ItemFormulario[];
   try {
@@ -74,6 +88,8 @@ export async function crearComprobanteAction(
         valorUnitario: Number(item.valorUnitario),
         tipoAfectacionIgv: item.tipoAfectacionIgv || "10",
       })),
+      documentoReferenciaId,
+      motivoNota,
     });
     comprobanteId = resultado.comprobante.id;
   } catch (error) {

@@ -1,6 +1,8 @@
 "use client";
 
 import { useActionState, useState } from "react";
+import { DESCRIPCION_MOTIVO_NOTA_CREDITO } from "@/server/sunat/catalogs/catalogo09";
+import { DESCRIPCION_MOTIVO_NOTA_DEBITO } from "@/server/sunat/catalogs/catalogo10";
 import { crearComprobanteAction, type CrearComprobanteState } from "./actions";
 
 interface ItemForm {
@@ -21,9 +23,24 @@ const ITEM_VACIO: ItemForm = {
 
 const initialState: CrearComprobanteState = {};
 
-export function NuevoComprobanteForm() {
+type TipoComprobanteForm = "FACTURA" | "BOLETA" | "NOTA_CREDITO" | "NOTA_DEBITO";
+
+export interface ComprobanteReferenciable {
+  id: string;
+  etiqueta: string;
+}
+
+export function NuevoComprobanteForm({
+  comprobantesReferenciables,
+}: {
+  comprobantesReferenciables: ComprobanteReferenciable[];
+}) {
   const [items, setItems] = useState<ItemForm[]>([{ ...ITEM_VACIO }]);
+  const [tipoComprobante, setTipoComprobante] = useState<TipoComprobanteForm>("FACTURA");
   const [state, formAction, pending] = useActionState(crearComprobanteAction, initialState);
+
+  const esNota = tipoComprobante === "NOTA_CREDITO" || tipoComprobante === "NOTA_DEBITO";
+  const motivos = tipoComprobante === "NOTA_CREDITO" ? DESCRIPCION_MOTIVO_NOTA_CREDITO : DESCRIPCION_MOTIVO_NOTA_DEBITO;
 
   function actualizarItem(index: number, campo: keyof ItemForm, valor: string) {
     setItems((prev) => prev.map((item, i) => (i === index ? { ...item, [campo]: valor } : item)));
@@ -38,11 +55,14 @@ export function NuevoComprobanteForm() {
           <label className="block text-sm font-medium text-gray-700">Tipo de comprobante</label>
           <select
             name="tipoComprobante"
-            defaultValue="FACTURA"
+            value={tipoComprobante}
+            onChange={(e) => setTipoComprobante(e.target.value as TipoComprobanteForm)}
             className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm text-gray-900"
           >
             <option value="FACTURA">Factura</option>
             <option value="BOLETA">Boleta</option>
+            <option value="NOTA_CREDITO">Nota de Crédito</option>
+            <option value="NOTA_DEBITO">Nota de Débito</option>
           </select>
         </div>
         <div>
@@ -57,6 +77,57 @@ export function NuevoComprobanteForm() {
           </select>
         </div>
       </div>
+
+      {esNota && (
+        <fieldset className="rounded-md border border-amber-300 bg-amber-50 p-4">
+          <legend className="px-1 text-sm font-medium text-amber-900">
+            Comprobante que afecta esta {tipoComprobante === "NOTA_CREDITO" ? "Nota de Crédito" : "Nota de Débito"}
+          </legend>
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs text-gray-500">Factura/Boleta referenciada</label>
+              <select
+                name="documentoReferenciaId"
+                required={esNota}
+                defaultValue=""
+                className="mt-1 w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm text-gray-900"
+              >
+                <option value="" disabled>
+                  Selecciona un comprobante ACEPTADO
+                </option>
+                {comprobantesReferenciables.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.etiqueta}
+                  </option>
+                ))}
+              </select>
+              {comprobantesReferenciables.length === 0 && (
+                <p className="mt-1 text-xs text-amber-700">
+                  Todavía no hay ningún comprobante ACEPTADO que se pueda referenciar.
+                </p>
+              )}
+            </div>
+            <div>
+              <label className="block text-xs text-gray-500">Motivo</label>
+              <select
+                name="motivoNota"
+                required={esNota}
+                defaultValue=""
+                className="mt-1 w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm text-gray-900"
+              >
+                <option value="" disabled>
+                  Selecciona un motivo
+                </option>
+                {Object.entries(motivos).map(([codigo, descripcion]) => (
+                  <option key={codigo} value={codigo}>
+                    {codigo} — {descripcion}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </fieldset>
+      )}
 
       <fieldset className="rounded-md border border-gray-200 p-4">
         <legend className="px-1 text-sm font-medium text-gray-700">Cliente</legend>
