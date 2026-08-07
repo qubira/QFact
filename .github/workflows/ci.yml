@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  # Valores ficticios con formato válido — la suite no se conecta a SUNAT ni
+  # a una base de datos real, solo necesita pasar la validación de src/lib/env.ts.
+  NODE_ENV: test
+  DATABASE_URL: "postgresql://ci:ci@localhost:5432/ci"
+  DIRECT_URL: "postgresql://ci:ci@localhost:5432/ci"
+  MASTER_KEY_ACTIVE_VERSION: "1"
+  MASTER_KEY_V1: "vi3aNWeFMNDqMJu3lY+4MmDKvRPtWfbWgMcK7viGFuk="
+  SUNAT_BETA_ENDPOINT: "https://e-beta.sunat.gob.pe/ol-ti-itcpfegem-beta/billService"
+  SUNAT_PROD_ENDPOINT: "https://e-factura.sunat.gob.pe/ol-ti-itcpfegem/billService"
+  SUNAT_BETA_USUARIO_SOL: "MODDATOS"
+  SUNAT_BETA_CLAVE_SOL: "MODDATOS"
+  AUTH_SECRET: "ci-only-dummy-secret-not-used-in-production-00"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - run: npx prisma generate
+
+      - run: npm run lint
+
+      - run: npm test
+
+      - run: npm run build
