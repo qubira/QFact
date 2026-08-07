@@ -20,6 +20,15 @@ function debitNoteLine(moneda: string, item: ComprobanteXmlInput["items"][number
     "cbc:ID": item.numeroItem,
     "cbc:DebitedQuantity": { "@unitCode": item.unidadMedida, "#": item.cantidad },
     "cbc:LineExtensionAmount": { "@currencyID": moneda, "#": formatearMonto(item.valorVenta) },
+    // Exigido por la guía oficial SUNAT de Nota de Débito (confirmado por un
+    // rechazo real en Beta, error 3270 — sin esto SUNAT no puede validar el
+    // precio unitario informado contra sus propios cálculos).
+    "cac:PricingReference": {
+      "cac:AlternativeConditionPrice": {
+        "cbc:PriceAmount": { "@currencyID": moneda, "#": formatearMonto(item.precioUnitario) },
+        "cbc:PriceTypeCode": "01",
+      },
+    },
     ...taxTotalItem(moneda, item),
     "cac:Item": { "cbc:Description": item.descripcion },
     "cac:Price": {
@@ -48,7 +57,7 @@ export function construirXmlDebitNote(data: ComprobanteXmlInput): string {
       ...partySupplier(data.emisor),
       ...partyCustomer(data.cliente),
       ...taxTotalDocumento(data.moneda, data.subtotal, data.igv, data.items[0].tipoAfectacionIgv),
-      ...legalMonetaryTotal(data.moneda, data.subtotal, data.total),
+      ...legalMonetaryTotal(data.moneda, data.subtotal, data.total, "cac:RequestedMonetaryTotal"),
       "cac:DebitNoteLine": data.items.map((item) => debitNoteLine(data.moneda, item)),
     },
   };

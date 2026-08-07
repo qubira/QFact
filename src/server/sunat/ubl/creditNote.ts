@@ -20,6 +20,16 @@ function creditNoteLine(moneda: string, item: ComprobanteXmlInput["items"][numbe
     "cbc:ID": item.numeroItem,
     "cbc:CreditedQuantity": { "@unitCode": item.unidadMedida, "#": item.cantidad },
     "cbc:LineExtensionAmount": { "@currencyID": moneda, "#": formatearMonto(item.valorVenta) },
+    // Mismo campo que exige la guía SUNAT de Nota de Débito (ver debitNote.ts)
+    // — no se probó su ausencia contra Beta para Nota de Crédito, pero es el
+    // mismo esquema UBL y el mismo criterio que Invoice, así que se incluye
+    // por consistencia y corrección.
+    "cac:PricingReference": {
+      "cac:AlternativeConditionPrice": {
+        "cbc:PriceAmount": { "@currencyID": moneda, "#": formatearMonto(item.precioUnitario) },
+        "cbc:PriceTypeCode": "01",
+      },
+    },
     ...taxTotalItem(moneda, item),
     "cac:Item": { "cbc:Description": item.descripcion },
     "cac:Price": {

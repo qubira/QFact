@@ -215,9 +215,19 @@ export function discrepancyResponseYReferencia(data: ComprobanteXmlInput) {
   };
 }
 
-export function legalMonetaryTotal(moneda: string, subtotal: string, total: string) {
+// Invoice y CreditNote usan cac:LegalMonetaryTotal, pero el XSD de
+// DebitNote-2 exige el mismo contenido bajo un nombre de elemento distinto
+// (cac:RequestedMonetaryTotal) — confirmado por un rechazo real en Beta
+// (cvc-particle: "found LegalMonetaryTotal, but next item should be
+// RequestedMonetaryTotal").
+export function legalMonetaryTotal(
+  moneda: string,
+  subtotal: string,
+  total: string,
+  nombreElemento: "cac:LegalMonetaryTotal" | "cac:RequestedMonetaryTotal" = "cac:LegalMonetaryTotal",
+) {
   return {
-    "cac:LegalMonetaryTotal": {
+    [nombreElemento]: {
       "cbc:LineExtensionAmount": { "@currencyID": moneda, "#": formatearMonto(subtotal) },
       "cbc:TaxInclusiveAmount": { "@currencyID": moneda, "#": formatearMonto(total) },
       "cbc:PayableAmount": { "@currencyID": moneda, "#": formatearMonto(total) },
