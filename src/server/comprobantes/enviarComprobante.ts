@@ -45,6 +45,26 @@ export async function enviarComprobante(comprobanteId: string) {
     throw new Error(`El emisor ${comprobante.emisorId} no tiene credenciales SOL registradas`);
   }
 
+  // Claim atómico: pasa a ENVIADO ANTES de llamar a SUNAT. Si dos llamadas a
+  // enviarComprobante para el mismo id corren casi al mismo tiempo (doble
+  // clic en "reintentar", dos pestañas), la segunda ve count=0 acá y corta
+  // sin tocar la red — nunca llegamos a mandar el mismo XML dos veces.
+  const { count } = await prisma.comprobante.updateMany({
+    where: { id: comprobanteId, estado: EstadoComprobante.FIRMADO },
+    data: { estado: EstadoComprobante.ENVIADO },
+  });
+  if (count === 0) {
+    throw new Error(`El comprobante ${comprobanteId} ya está siendo enviado (o ya no está en FIRMADO)`);
+  }
+  await prisma.comprobanteEvento.create({
+    data: {
+      comprobanteId,
+      estadoAnterior: EstadoComprobante.FIRMADO,
+      estadoNuevo: EstadoComprobante.ENVIADO,
+      detalle: { origen: "envio-soap-claim" },
+    },
+  });
+
   const usuarioSol = descifrarSecretoUtf8(credencial.usuarioSolCifrado, credencial.keyVersion);
   const claveSol = descifrarSecretoUtf8(credencial.claveSolCifrada, credencial.keyVersion);
 
@@ -82,7 +102,7 @@ export async function enviarComprobante(comprobanteId: string) {
         await tx.comprobanteEvento.create({
           data: {
             comprobanteId,
-            estadoAnterior: EstadoComprobante.FIRMADO,
+            estadoAnterior: EstadoComprobante.ENVIADO,
             estadoNuevo: EstadoComprobante.RECHAZADO,
             detalle: { origen: "envio-soap-fault", faultCode: error.faultCode, mensaje: error.message },
           },
@@ -90,8 +110,22 @@ export async function enviarComprobante(comprobanteId: string) {
         return actualizado;
       });
     }
-    // Error de red/infraestructura: el comprobante se queda en FIRMADO (el
-    // correlativo ya está consumido) para poder reintentar el envío.
+
+    // Error de red/infraestructura (no un rechazo de SUNAT): no sabemos con
+    // certeza si SUNAT llegó a procesar el envío, pero es más seguro dejarlo
+    // reintentable (vuelve a FIRMADO) que dejarlo atascado en ENVIADO sin
+    // CDR y sin botón de reintento en la UI.
+    await prisma.$transaction(async (tx) => {
+      await tx.comprobante.update({ where: { id: comprobanteId }, data: { estado: EstadoComprobante.FIRMADO } });
+      await tx.comprobanteEvento.create({
+        data: {
+          comprobanteId,
+          estadoAnterior: EstadoComprobante.ENVIADO,
+          estadoNuevo: EstadoComprobante.FIRMADO,
+          detalle: { origen: "envio-error-red", mensaje: error instanceof Error ? error.message : String(error) },
+        },
+      });
+    });
     throw error;
   }
 }
@@ -111,26 +145,18 @@ async function procesarCdr(comprobanteId: string, cdrXml: string) {
       },
     });
 
-    await tx.comprobanteEvento.createMany({
-      data: [
-        {
-          comprobanteId,
-          estadoAnterior: EstadoComprobante.FIRMADO,
-          estadoNuevo: EstadoComprobante.ENVIADO,
-          detalle: { origen: "envio-soap" },
+    await tx.comprobanteEvento.create({
+      data: {
+        comprobanteId,
+        estadoAnterior: EstadoComprobante.ENVIADO,
+        estadoNuevo: estadoFinal,
+        detalle: {
+          origen: "cdr",
+          codigoRespuesta: cdr.codigoRespuesta,
+          descripcion: cdr.descripcion,
+          notas: cdr.notas,
         },
-        {
-          comprobanteId,
-          estadoAnterior: EstadoComprobante.ENVIADO,
-          estadoNuevo: estadoFinal,
-          detalle: {
-            origen: "cdr",
-            codigoRespuesta: cdr.codigoRespuesta,
-            descripcion: cdr.descripcion,
-            notas: cdr.notas,
-          },
-        },
-      ],
+      },
     });
 
     return actualizado;

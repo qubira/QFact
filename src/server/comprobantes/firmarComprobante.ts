@@ -26,14 +26,24 @@ export async function firmarComprobante(comprobanteId: string) {
   const hashDigest = extraerDigestValue(xmlFirmado);
 
   return prisma.$transaction(async (tx) => {
-    const actualizado = await tx.comprobante.update({
-      where: { id: comprobanteId },
+    // Guard atómico: updateMany con estado=BORRADOR en el where hace que la
+    // transición sea todo-o-nada incluso si dos llamadas a firmarComprobante
+    // para el mismo id corren casi al mismo tiempo (doble clic, dos
+    // pestañas) — la segunda encuentra count=0 en vez de pisar la firma de
+    // la primera o firmar el documento dos veces.
+    const { count } = await tx.comprobante.updateMany({
+      where: { id: comprobanteId, estado: EstadoComprobante.BORRADOR },
       data: {
         xmlFirmado,
         hashDigest,
         estado: EstadoComprobante.FIRMADO,
       },
     });
+    if (count === 0) {
+      throw new Error(
+        `El comprobante ${comprobanteId} ya no está en BORRADOR — probablemente otro proceso lo firmó en paralelo`,
+      );
+    }
 
     await tx.comprobanteEvento.create({
       data: {
@@ -44,6 +54,6 @@ export async function firmarComprobante(comprobanteId: string) {
       },
     });
 
-    return actualizado;
+    return tx.comprobante.findUniqueOrThrow({ where: { id: comprobanteId } });
   });
 }
