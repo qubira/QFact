@@ -48,6 +48,22 @@ const crearComprobanteSchema = z
       message: "Nota de Crédito/Débito requiere documentoReferenciaId y motivoNota",
       path: ["documentoReferenciaId"],
     },
+  )
+  // Catálogo 06: RUC (6) son siempre 11 dígitos, DNI (1) siempre 8. Los
+  // demás tipos (carnet de extranjería, pasaporte, etc.) tienen formato
+  // variable y no se validan acá — SUNAT los valida igual, pero atajar
+  // estos dos casos comunes evita gastar un correlativo y un viaje a SUNAT
+  // por un typo obvio (ej. RUC de 10 dígitos).
+  .refine(
+    (data) => {
+      if (data.cliente.tipoDoc === "6") return /^\d{11}$/.test(data.cliente.numDoc);
+      if (data.cliente.tipoDoc === "1") return /^\d{8}$/.test(data.cliente.numDoc);
+      return true;
+    },
+    {
+      message: "El número de documento no coincide con el formato esperado (RUC: 11 dígitos, DNI: 8 dígitos)",
+      path: ["cliente", "numDoc"],
+    },
   );
 
 export type CrearComprobanteInput = z.input<typeof crearComprobanteSchema>;

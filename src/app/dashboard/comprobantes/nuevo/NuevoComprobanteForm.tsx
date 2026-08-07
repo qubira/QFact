@@ -25,6 +25,13 @@ const initialState: CrearComprobanteState = {};
 
 type TipoComprobanteForm = "FACTURA" | "BOLETA" | "NOTA_CREDITO" | "NOTA_DEBITO";
 
+const ETIQUETA_TIPO: Record<TipoComprobanteForm, string> = {
+  FACTURA: "una Factura",
+  BOLETA: "una Boleta",
+  NOTA_CREDITO: "una Nota de Crédito",
+  NOTA_DEBITO: "una Nota de Débito",
+};
+
 export interface ComprobanteReferenciable {
   id: string;
   etiqueta: string;
@@ -46,8 +53,21 @@ export function NuevoComprobanteForm({
     setItems((prev) => prev.map((item, i) => (i === index ? { ...item, [campo]: valor } : item)));
   }
 
+  // "Emitir a SUNAT" es irreversible — una vez ACEPTADO, corregirlo requiere
+  // una Nota de Crédito/Débito, no un simple "deshacer". Se confirma antes
+  // de que la acción del servidor se dispare (si cancela, se corta acá y
+  // nunca se llega a reservar un correlativo).
+  function manejarSubmit(evento: React.FormEvent<HTMLFormElement>) {
+    const confirmado = window.confirm(
+      `¿Confirmás que querés emitir ${ETIQUETA_TIPO[tipoComprobante]} a SUNAT?\n\nEsta acción no se puede deshacer — si hay un error, vas a necesitar otro comprobante (nota de crédito/débito) para corregirlo.`,
+    );
+    if (!confirmado) {
+      evento.preventDefault();
+    }
+  }
+
   return (
-    <form action={formAction} className="space-y-6">
+    <form action={formAction} onSubmit={manejarSubmit} className="space-y-6">
       <input type="hidden" name="itemsJson" value={JSON.stringify(items)} />
 
       <div className="grid grid-cols-2 gap-4">
