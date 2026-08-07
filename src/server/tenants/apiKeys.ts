@@ -43,3 +43,24 @@ export async function resolverEmisorPorApiKey(claveTextoPlano: string) {
 
   return registro.emisor;
 }
+
+// Nunca devuelve claveHash — solo lo necesario para mostrar en una lista.
+export async function listarApiKeys(emisorId: string) {
+  return prisma.apiKey.findMany({
+    where: { emisorId },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, nombre: true, prefijo: true, activa: true, ultimoUso: true, createdAt: true },
+  });
+}
+
+// Scoped por emisorId a propósito: nunca revocar la key de otro emisor por
+// más que alguien adivine un id.
+export async function revocarApiKey(id: string, emisorId: string) {
+  const { count } = await prisma.apiKey.updateMany({
+    where: { id, emisorId },
+    data: { activa: false },
+  });
+  if (count === 0) {
+    throw new Error("API key no encontrada");
+  }
+}

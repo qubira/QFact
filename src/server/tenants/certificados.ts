@@ -41,6 +41,20 @@ export async function registrarCertificado(input: RegistrarCertificadoInput) {
   });
 }
 
+// Solo metadata (nunca el .pfx ni la password) — para mostrar en el panel.
+export async function obtenerInfoCertificadoActivo(emisorId: string) {
+  return prisma.emisorCertificado.findFirst({
+    where: { emisorId, activo: true },
+    select: {
+      id: true,
+      entidadCertificadora: true,
+      fechaEmision: true,
+      fechaVencimiento: true,
+      createdAt: true,
+    },
+  });
+}
+
 // Descifra el certificado activo del emisor y lo deja listo para firmar
 // (clave privada + certificado en PEM, solo en memoria).
 export async function obtenerCertificadoParaFirma(emisorId: string): Promise<CertificadoParseado> {

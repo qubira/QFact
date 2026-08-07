@@ -34,6 +34,12 @@ export default async function DashboardLayout({ children }: { children: React.Re
             <Link href="/dashboard/comprobantes/nuevo" className="text-gray-700 hover:text-gray-900">
               Nuevo comprobante
             </Link>
+            <Link href="/dashboard/emisor" className="text-gray-700 hover:text-gray-900">
+              Emisor
+            </Link>
+            <Link href="/dashboard/api-keys" className="text-gray-700 hover:text-gray-900">
+              API keys
+            </Link>
             <form action={logoutAction}>
               <button type="submit" className="text-gray-500 hover:text-gray-900">
                 Salir

@@ -76,3 +76,14 @@ export async function inicializarHomologaciones(emisorId: string, tipos: TipoCom
     ),
   );
 }
+
+export async function listarHomologaciones(emisorId: string) {
+  return prisma.emisorHomologacion.findMany({
+    where: { emisorId },
+    orderBy: { tipoComprobante: "asc" },
+  });
+}
+
+export async function listarSeries(emisorId: string) {
+  return prisma.serie.findMany({ where: { emisorId }, orderBy: { tipoComprobante: "asc" } });
+}
