@@ -1,4 +1,5 @@
 import { create } from "xmlbuilder2";
+import { formatearFechaPeru, formatearHoraPeru } from "@/lib/fechaPeru";
 import { CODIGO_TIPO_DOCUMENTO } from "@/server/sunat/catalogs/catalogo01";
 import type { ComprobanteXmlInput } from "./types";
 import {
@@ -55,8 +56,8 @@ export function construirXmlInvoice(data: ComprobanteXmlInput): string {
       "cbc:UBLVersionID": "2.1",
       "cbc:CustomizationID": "2.0",
       "cbc:ID": idDocumento(data.serie, data.correlativo),
-      "cbc:IssueDate": data.fechaEmision.toISOString().slice(0, 10),
-      "cbc:IssueTime": data.fechaEmision.toISOString().slice(11, 19),
+      "cbc:IssueDate": formatearFechaPeru(data.fechaEmision),
+      "cbc:IssueTime": formatearHoraPeru(data.fechaEmision),
       "cbc:InvoiceTypeCode": {
         "@listID": "0101",
         "@listAgencyName": "PE:SUNAT",

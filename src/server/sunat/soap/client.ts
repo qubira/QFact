@@ -44,19 +44,33 @@ function construirEnvelope(operacion: string, cuerpo: Record<string, any>, confi
   return create({ version: "1.0", encoding: "UTF-8" }, doc).end();
 }
 
+// Sin esto, un SUNAT que no responde deja la request colgada indefinidamente
+// (nada en el fetch nativo la corta sola) — el comprobante quedaría "en
+// limbo" en vez de poder reintentarse.
+const TIMEOUT_SOAP_MS = 30_000;
+
 async function postSoap(
   config: SunatSoapClientConfig,
   soapAction: string,
   envelope: string,
 ): Promise<string> {
-  const respuesta = await fetch(config.endpoint, {
-    method: "POST",
-    headers: {
-      "Content-Type": "text/xml;charset=UTF-8",
-      SOAPAction: soapAction,
-    },
-    body: envelope,
-  });
+  let respuesta: Response;
+  try {
+    respuesta = await fetch(config.endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "text/xml;charset=UTF-8",
+        SOAPAction: soapAction,
+      },
+      body: envelope,
+      signal: AbortSignal.timeout(TIMEOUT_SOAP_MS),
+    });
+  } catch (error) {
+    if (error instanceof Error && error.name === "TimeoutError") {
+      throw new Error(`SUNAT no respondió en ${TIMEOUT_SOAP_MS / 1000}s (${config.endpoint})`);
+    }
+    throw error;
+  }
 
   const texto = await respuesta.text();
 

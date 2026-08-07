@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { obtenerSesionActual } from "@/lib/auth/sesionActual";
 import { obtenerEmisorPrincipal } from "@/server/tenants/emisores";
 import { prisma } from "@/server/db/client";
+import { formatearFechaPeru } from "@/lib/fechaPeru";
 import { EstadoBadge } from "./EstadoBadge";
 import { ConteoMensualBanner } from "./ConteoMensualBanner";
 
@@ -62,7 +63,7 @@ export default async function DashboardPage() {
                   </Link>
                 </td>
                 <td className="px-4 py-2 text-gray-700">{c.clienteRazonSocial}</td>
-                <td className="px-4 py-2 text-gray-700">{c.fechaEmision.toISOString().slice(0, 10)}</td>
+                <td className="px-4 py-2 text-gray-700">{formatearFechaPeru(c.fechaEmision)}</td>
                 <td className="px-4 py-2 text-right text-gray-700">
                   {c.moneda} {c.total.toFixed(2)}
                 </td>

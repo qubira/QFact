@@ -5,12 +5,13 @@
 
 import "dotenv/config";
 import { prisma } from "@/server/db/client";
+import { anioMesPeru } from "@/lib/fechaPeru";
 import { calcularFacturacionTodosLosTenants } from "@/server/billing/calcularFacturacion";
 
 async function main() {
-  const ahora = new Date();
-  const anio = Number(process.argv[2] ?? ahora.getUTCFullYear());
-  const mes = Number(process.argv[3] ?? ahora.getUTCMonth() + 1);
+  const actual = anioMesPeru(new Date());
+  const anio = Number(process.argv[2] ?? actual.anio);
+  const mes = Number(process.argv[3] ?? actual.mes);
 
   const reporte = await calcularFacturacionTodosLosTenants(anio, mes);
 

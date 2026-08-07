@@ -1,4 +1,5 @@
 import { create } from "xmlbuilder2";
+import { formatearFechaPeru } from "@/lib/fechaPeru";
 import type { ComprobanteXmlInput } from "./types";
 import {
   NAMESPACES_COMUNES,
@@ -47,7 +48,7 @@ export function construirXmlCreditNote(data: ComprobanteXmlInput): string {
       "cbc:UBLVersionID": "2.1",
       "cbc:CustomizationID": "2.0",
       "cbc:ID": idDocumento(data.serie, data.correlativo),
-      "cbc:IssueDate": data.fechaEmision.toISOString().slice(0, 10),
+      "cbc:IssueDate": formatearFechaPeru(data.fechaEmision),
       "cbc:Note": {
         "@languageLocaleID": "1000",
         "#": montoEnLetras(Number(data.total), data.moneda),

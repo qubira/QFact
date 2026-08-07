@@ -1,5 +1,6 @@
 import PDFDocument from "pdfkit";
 import QRCode from "qrcode";
+import { formatearFechaPeru } from "@/lib/fechaPeru";
 import { TipoComprobante } from "@/generated/prisma/client";
 import type { ComprobanteXmlInput } from "@/server/sunat/ubl";
 import { montoEnLetras } from "@/server/sunat/ubl/montoEnLetras";
@@ -67,7 +68,7 @@ export async function generarPdfComprobante(data: ComprobanteXmlInput, hashDiges
       .font("Helvetica-Bold")
       .text("Fecha de emisión:", xIzq + anchoUtil - 180, y, { width: 100 })
       .font("Helvetica")
-      .text(data.fechaEmision.toISOString().slice(0, 10), xIzq + anchoUtil - 80, y);
+      .text(formatearFechaPeru(data.fechaEmision), xIzq + anchoUtil - 80, y);
 
     y += 14;
     doc

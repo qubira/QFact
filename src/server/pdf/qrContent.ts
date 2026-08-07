@@ -1,3 +1,4 @@
+import { formatearFechaPeru } from "@/lib/fechaPeru";
 import { CODIGO_TIPO_DOCUMENTO } from "@/server/sunat/catalogs/catalogo01";
 import type { ComprobanteXmlInput } from "@/server/sunat/ubl";
 
@@ -9,7 +10,7 @@ import type { ComprobanteXmlInput } from "@/server/sunat/ubl";
 // tipoDocCliente | numDocCliente | hashDigest |
 export function construirContenidoQr(data: ComprobanteXmlInput, hashDigest: string): string {
   const tipoDoc = CODIGO_TIPO_DOCUMENTO[data.tipoComprobante];
-  const fecha = data.fechaEmision.toISOString().slice(0, 10);
+  const fecha = formatearFechaPeru(data.fechaEmision);
 
   const campos = [
     data.emisor.ruc,

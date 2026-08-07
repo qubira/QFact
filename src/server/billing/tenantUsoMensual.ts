@@ -1,4 +1,5 @@
 import type { Prisma } from "@/generated/prisma/client";
+import { anioMesPeru } from "@/lib/fechaPeru";
 
 export interface ResultadoUsoMensualTenant {
   comprobantesEmitidosTotal: number;
@@ -13,8 +14,7 @@ export async function registrarUsoMensualTenant(
   tenantId: string,
   fechaEmision: Date,
 ): Promise<ResultadoUsoMensualTenant> {
-  const anio = fechaEmision.getUTCFullYear();
-  const mes = fechaEmision.getUTCMonth() + 1;
+  const { anio, mes } = anioMesPeru(fechaEmision);
 
   const uso = await tx.tenantUsoMensual.upsert({
     where: { tenantId_anio_mes: { tenantId, anio, mes } },

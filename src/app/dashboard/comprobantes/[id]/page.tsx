@@ -1,6 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { obtenerSesionActual } from "@/lib/auth/sesionActual";
 import { prisma } from "@/server/db/client";
+import { formatearFechaPeru } from "@/lib/fechaPeru";
 import { EstadoBadge } from "@/app/dashboard/EstadoBadge";
 import { ReenviarButton } from "./ReenviarButton";
 
@@ -28,7 +29,7 @@ export default async function ComprobanteDetallePage({ params }: { params: Promi
             {comprobante.serie}-{comprobante.correlativo}
           </h1>
           <p className="text-sm text-gray-500">
-            {comprobante.clienteRazonSocial} · {comprobante.fechaEmision.toISOString().slice(0, 10)}
+            {comprobante.clienteRazonSocial} · {formatearFechaPeru(comprobante.fechaEmision)}
           </p>
         </div>
         <div className="flex items-center gap-3">

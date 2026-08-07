@@ -1,3 +1,4 @@
+import { anioMesPeru } from "@/lib/fechaPeru";
 import { calcularFacturacionTodosLosTenants } from "@/server/billing/calcularFacturacion";
 import { MarcarFacturadoButton } from "./MarcarFacturadoButton";
 
@@ -7,9 +8,9 @@ export default async function FacturacionPage({
   searchParams: Promise<{ anio?: string; mes?: string }>;
 }) {
   const { anio: anioParam, mes: mesParam } = await searchParams;
-  const ahora = new Date();
-  const anio = Number(anioParam ?? ahora.getUTCFullYear());
-  const mes = Number(mesParam ?? ahora.getUTCMonth() + 1);
+  const actual = anioMesPeru(new Date());
+  const anio = Number(anioParam ?? actual.anio);
+  const mes = Number(mesParam ?? actual.mes);
 
   const reporte = await calcularFacturacionTodosLosTenants(anio, mes);
 

@@ -1,5 +1,6 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/server/db/client";
+import { anioMesPeru } from "@/lib/fechaPeru";
 import { LimiteMensualSuperadoError } from "@/server/errors";
 
 // Límite duro de SEE-SFS: 500 comprobantes/mes por RUC.
@@ -18,8 +19,7 @@ export async function registrarEmisionEnConteoMensual(
   emisorId: string,
   fechaEmision: Date,
 ): Promise<ResultadoConteoMensual> {
-  const anio = fechaEmision.getUTCFullYear();
-  const mes = fechaEmision.getUTCMonth() + 1;
+  const { anio, mes } = anioMesPeru(fechaEmision);
 
   const conteo = await tx.conteoMensualEmisor.upsert({
     where: { emisorId_anio_mes: { emisorId, anio, mes } },
@@ -55,8 +55,7 @@ export interface ConteoMensualActual {
 // el estado en cero (sin crearla: no tiene sentido persistir un conteo de 0
 // solo por consultarlo).
 export async function obtenerConteoMensualActual(emisorId: string, fecha: Date = new Date()): Promise<ConteoMensualActual> {
-  const anio = fecha.getUTCFullYear();
-  const mes = fecha.getUTCMonth() + 1;
+  const { anio, mes } = anioMesPeru(fecha);
 
   const conteo = await prisma.conteoMensualEmisor.findUnique({
     where: { emisorId_anio_mes: { emisorId, anio, mes } },
