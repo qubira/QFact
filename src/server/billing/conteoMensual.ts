@@ -14,6 +14,17 @@ export interface ResultadoConteoMensual {
 
 // Debe llamarse dentro de la misma transacción que crea el Comprobante, para
 // que el conteo y la emisión sean atómicos (o ambos pasan, o ninguno).
+//
+// Bug real que esto corrige: la versión anterior leía el conteo (upsert con
+// update:{}, sin tocar la fila) y RECIÉN DESPUÉS decidía si incrementar. Eso
+// deja una ventana entre "leer" y "decidir" donde dos transacciones
+// concurrentes en 499 pueden leer las dos 499, las dos pasar el chequeo
+// (499 < 500) y las dos incrementar — resultado: 501, por encima del límite
+// duro de SEE-SFS. Confirmado con una prueba real de dos creaciones
+// simultáneas. La corrección: un solo upsert que YA incrementa de forma
+// atómica, y el chequeo del límite se hace DESPUÉS, contra el valor
+// resultante — si se pasó, se lanza el error y Prisma revierte el
+// incremento junto con el resto de la transacción (rollback automático).
 export async function registrarEmisionEnConteoMensual(
   tx: Prisma.TransactionClient,
   emisorId: string,
@@ -23,22 +34,17 @@ export async function registrarEmisionEnConteoMensual(
 
   const conteo = await tx.conteoMensualEmisor.upsert({
     where: { emisorId_anio_mes: { emisorId, anio, mes } },
-    create: { emisorId, anio, mes },
-    update: {},
+    create: { emisorId, anio, mes, cantidadEmitida: 1 },
+    update: { cantidadEmitida: { increment: 1 } },
   });
 
-  if (conteo.cantidadEmitida >= LIMITE_MENSUAL_SEE_SFS) {
+  if (conteo.cantidadEmitida > LIMITE_MENSUAL_SEE_SFS) {
     throw new LimiteMensualSuperadoError(emisorId, anio, mes);
   }
 
-  const actualizado = await tx.conteoMensualEmisor.update({
-    where: { id: conteo.id },
-    data: { cantidadEmitida: { increment: 1 } },
-  });
-
   return {
-    cantidadEmitida: actualizado.cantidadEmitida,
-    alerta: actualizado.cantidadEmitida >= actualizado.umbralAlerta,
+    cantidadEmitida: conteo.cantidadEmitida,
+    alerta: conteo.cantidadEmitida >= conteo.umbralAlerta,
   };
 }
 
