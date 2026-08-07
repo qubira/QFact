@@ -8,9 +8,9 @@ import { nombreArchivo } from "@/server/sunat/ubl";
 import { env } from "@/lib/env";
 
 // Caso de uso: envía un comprobante FIRMADO a SEE-SFS (billService#sendBill)
-// y procesa el CDR de respuesta. Solo cubre el flujo síncrono — Factura,
-// Nota de Crédito y Nota de Débito. Boleta vía resumen diario (sendSummary)
-// no está implementado todavía: ver server/sunat/soap/README.md.
+// y procesa el CDR de respuesta. Cubre los cuatro tipos de comprobante —
+// Boleta incluida, confirmado que SEE-SFS la acepta por sendBill igual que
+// Factura (no necesita el flujo de resumen diario). Ver server/sunat/soap/README.md.
 export async function enviarComprobante(comprobanteId: string) {
   const comprobante = await prisma.comprobante.findUniqueOrThrow({
     where: { id: comprobanteId },
