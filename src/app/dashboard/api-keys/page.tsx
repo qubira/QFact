@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { obtenerSesionActual } from "@/lib/auth/sesionActual";
-import { obtenerEmisorPrincipal } from "@/server/tenants/emisores";
+import { obtenerEmisorActual } from "@/lib/auth/emisorActual";
 import { listarApiKeys } from "@/server/tenants/apiKeys";
 import { CrearApiKeyForm } from "./CrearApiKeyForm";
 import { RevocarApiKeyButton } from "./RevocarApiKeyButton";
@@ -11,7 +11,7 @@ export default async function ApiKeysPage() {
     redirect("/login");
   }
 
-  const emisor = await obtenerEmisorPrincipal(sesion.tenantId);
+  const emisor = await obtenerEmisorActual(sesion.tenantId);
   if (!emisor) {
     return <p className="text-sm text-gray-600">No hay un emisor registrado para tu cuenta.</p>;
   }

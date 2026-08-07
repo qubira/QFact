@@ -85,15 +85,18 @@ model Tenant {
 }
 
 model User {
-  id           String     @id @default(cuid())
-  tenantId     String? // null = usuario de plataforma (QUBIRA)
-  tenant       Tenant?    @relation(fields: [tenantId], references: [id])
-  email        String     @unique
-  passwordHash String
-  rol          RolUsuario @default(OPERADOR)
-  activo       Boolean    @default(true)
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
+  id                  String     @id @default(cuid())
+  tenantId            String? // null = usuario de plataforma (QUBIRA)
+  tenant              Tenant?    @relation(fields: [tenantId], references: [id])
+  email               String     @unique
+  passwordHash        String
+  rol                 RolUsuario @default(OPERADOR)
+  activo              Boolean    @default(true)
+  // true tras un alta o un reseteo de contraseña por un admin (tenant o
+  // plataforma) — obliga a elegir una nueva antes de usar el resto del panel.
+  debeCambiarPassword Boolean    @default(false)
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
 
   @@index([tenantId])
   @@map("users")
@@ -124,6 +127,7 @@ model Emisor {
   comprobantes     Comprobante[]
   conteosMensuales ConteoMensualEmisor[]
   apiKeys          ApiKey[]
+  eventos          EmisorEvento[]
 
   @@map("emisores")
 }
@@ -189,6 +193,21 @@ model EmisorHomologacion {
 
   @@unique([emisorId, tipoComprobante])
   @@map("emisor_homologaciones")
+}
+
+// Bitácora de acciones administrativas sobre un emisor (ej. cambio de
+// ambiente SUNAT) — análogo a ComprobanteEvento pero a nivel emisor.
+model EmisorEvento {
+  id         String   @id @default(cuid())
+  emisorId   String
+  emisor     Emisor   @relation(fields: [emisorId], references: [id])
+  tipo       String
+  detalle    Json?
+  actorEmail String
+  createdAt  DateTime @default(now())
+
+  @@index([emisorId])
+  @@map("emisor_eventos")
 }
 
 // ---------------------------------------------------------------------------

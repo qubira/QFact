@@ -21,6 +21,7 @@ export interface SesionPayload {
   tenantId: string | null;
   rol: string;
   email: string;
+  debeCambiarPassword: boolean;
 }
 
 export async function crearSessionToken(payload: SesionPayload): Promise<string> {
@@ -42,6 +43,7 @@ export async function verificarSessionToken(token: string): Promise<SesionPayloa
       tenantId: typeof payload.tenantId === "string" ? payload.tenantId : null,
       rol: payload.rol,
       email: payload.email,
+      debeCambiarPassword: payload.debeCambiarPassword === true,
     };
   } catch {
     return null;

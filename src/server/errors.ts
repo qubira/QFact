@@ -17,6 +17,16 @@ export class DocumentoReferenciaInvalidoError extends DominioError {
   }
 }
 
+export class TenantSuspendidoError extends DominioError {
+  constructor(tenantId: string) {
+    super(
+      `El tenant ${tenantId} está SUSPENDIDO y no puede emitir comprobantes nuevos. ` +
+        `Contacta a QUBIRA para regularizar la cuenta.`,
+    );
+    this.name = "TenantSuspendidoError";
+  }
+}
+
 export class LimiteMensualSuperadoError extends DominioError {
   constructor(emisorId: string, anio: number, mes: number) {
     super(

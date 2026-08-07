@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { obtenerSesionActual } from "@/lib/auth/sesionActual";
-import { obtenerEmisorPrincipal } from "@/server/tenants/emisores";
+import { obtenerEmisorActual } from "@/lib/auth/emisorActual";
 import { crearApiKey, revocarApiKey } from "@/server/tenants/apiKeys";
 
 export interface CrearApiKeyState {
@@ -19,7 +19,7 @@ export async function crearApiKeyAction(
     return { error: "Sesión inválida" };
   }
 
-  const emisor = await obtenerEmisorPrincipal(sesion.tenantId);
+  const emisor = await obtenerEmisorActual(sesion.tenantId);
   if (!emisor) {
     return { error: "No hay un emisor registrado para tu cuenta" };
   }
@@ -40,7 +40,7 @@ export async function revocarApiKeyAction(id: string): Promise<void> {
     throw new Error("Sesión inválida");
   }
 
-  const emisor = await obtenerEmisorPrincipal(sesion.tenantId);
+  const emisor = await obtenerEmisorActual(sesion.tenantId);
   if (!emisor) {
     throw new Error("No hay un emisor registrado para tu cuenta");
   }

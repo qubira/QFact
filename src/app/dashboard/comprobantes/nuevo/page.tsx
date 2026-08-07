@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { obtenerSesionActual } from "@/lib/auth/sesionActual";
-import { obtenerEmisorPrincipal } from "@/server/tenants/emisores";
+import { obtenerEmisorActual } from "@/lib/auth/emisorActual";
 import { listarComprobantesReferenciables } from "@/server/comprobantes/listar";
 import { NuevoComprobanteForm } from "./NuevoComprobanteForm";
 
@@ -10,7 +10,7 @@ export default async function NuevoComprobantePage() {
     redirect("/login");
   }
 
-  const emisor = await obtenerEmisorPrincipal(sesion.tenantId);
+  const emisor = await obtenerEmisorActual(sesion.tenantId);
   const referenciables = emisor ? await listarComprobantesReferenciables(emisor.id) : [];
 
   return (

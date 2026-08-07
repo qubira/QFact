@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { obtenerSesionActual } from "@/lib/auth/sesionActual";
-import { obtenerEmisorPrincipal } from "@/server/tenants/emisores";
+import { obtenerEmisorActual } from "@/lib/auth/emisorActual";
 import { registrarCertificado } from "@/server/tenants/certificados";
 
 export interface SubirCertificadoState {
@@ -19,7 +19,7 @@ export async function subirCertificadoAction(
     return { error: "Sesión inválida" };
   }
 
-  const emisor = await obtenerEmisorPrincipal(sesion.tenantId);
+  const emisor = await obtenerEmisorActual(sesion.tenantId);
   if (!emisor) {
     return { error: "No hay un emisor registrado para tu cuenta" };
   }

@@ -1,9 +1,11 @@
 import { redirect } from "next/navigation";
 import { obtenerSesionActual } from "@/lib/auth/sesionActual";
-import { obtenerEmisorPrincipal, listarHomologaciones, listarSeries } from "@/server/tenants/emisores";
+import { obtenerEmisorActual } from "@/lib/auth/emisorActual";
+import { listarHomologaciones, listarSeries } from "@/server/tenants/emisores";
 import { obtenerInfoCertificadoActivo } from "@/server/tenants/certificados";
 import { EstadoHomologacionBadge } from "./EstadoHomologacionBadge";
 import { SubirCertificadoForm } from "./SubirCertificadoForm";
+import { CertificadoVencimientoBanner } from "../CertificadoVencimientoBanner";
 
 export default async function EmisorPage() {
   const sesion = await obtenerSesionActual();
@@ -11,7 +13,7 @@ export default async function EmisorPage() {
     redirect("/login");
   }
 
-  const emisor = await obtenerEmisorPrincipal(sesion.tenantId);
+  const emisor = await obtenerEmisorActual(sesion.tenantId);
   if (!emisor) {
     return <p className="text-sm text-gray-600">No hay un emisor registrado para tu cuenta.</p>;
   }
@@ -32,6 +34,8 @@ export default async function EmisorPage() {
           {emisor.razonSocial} — RUC {emisor.ruc}
         </p>
       </div>
+
+      <CertificadoVencimientoBanner emisorId={emisor.id} />
 
       <section className="rounded-lg border border-gray-200 bg-white p-4">
         <h2 className="mb-3 text-sm font-semibold text-gray-900">Datos</h2>

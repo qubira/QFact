@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { prisma } from "@/server/db/client";
 import { EstadoComprobante, Prisma, TipoComprobante } from "@/generated/prisma/client";
-import { SerieNoEncontradaError, DocumentoReferenciaInvalidoError } from "@/server/errors";
+import { SerieNoEncontradaError, DocumentoReferenciaInvalidoError, TenantSuspendidoError } from "@/server/errors";
 import { registrarEmisionEnConteoMensual } from "@/server/billing/conteoMensual";
 import { registrarUsoMensualTenant } from "@/server/billing/tenantUsoMensual";
 import { calcularTotales } from "./calculos";
@@ -91,6 +91,18 @@ async function crearComprobanteEnTransaccion(
     throw new SerieNoEncontradaError(data.emisorId, data.tipoComprobante, data.serie);
   }
 
+  // Gate de facturación interna: un tenant SUSPENDIDO (impago) no puede
+  // seguir emitiendo comprobantes nuevos. Se revisa antes de tocar cualquier
+  // contador o correlativo — mismo criterio que el resto de los gates de esta
+  // transacción.
+  const emisor = await tx.emisor.findUniqueOrThrow({
+    where: { id: data.emisorId },
+    select: { tenantId: true, tenant: { select: { estado: true } } },
+  });
+  if (emisor.tenant.estado !== "ACTIVO") {
+    throw new TenantSuspendidoError(emisor.tenantId);
+  }
+
   // Para Notas de Crédito/Débito: el documento referenciado debe existir, ser
   // del mismo emisor, y estar ACEPTADO — antes de reservar nada. El refine
   // del schema ya garantiza que documentoReferenciaId viene presente para
@@ -108,10 +120,6 @@ async function crearComprobanteEnTransaccion(
 
   // Uso agregado del tenant (billing interno) — mismo criterio de "contar
   // antes de reservar correlativo" que el límite SEE-SFS de arriba.
-  const emisor = await tx.emisor.findUniqueOrThrow({
-    where: { id: data.emisorId },
-    select: { tenantId: true },
-  });
   await registrarUsoMensualTenant(tx, emisor.tenantId, data.fechaEmision);
 
   const serieActualizada = await tx.serie.update({

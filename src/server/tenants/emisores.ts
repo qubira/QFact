@@ -11,11 +11,26 @@ export async function crearTenant(input: CrearTenantInput) {
   return prisma.tenant.create({ data: input });
 }
 
-// MVP: un tenant = un emisor "principal" para el panel. El modelo ya soporta
-// varios emisores por tenant (ver decisión de arquitectura); el selector de
-// emisor en la UI queda para cuando haya un tenant real con más de uno.
+// Fallback cuando no hay (o no es válida) una selección explícita de emisor
+// — el más antiguo del tenant. Usado directamente solo por el resolver de
+// abajo y por flujos que no dependen de la selección del usuario (ej. scripts).
 export async function obtenerEmisorPrincipal(tenantId: string) {
   return prisma.emisor.findFirst({ where: { tenantId }, orderBy: { createdAt: "asc" } });
+}
+
+export async function listarEmisoresDelTenant(tenantId: string) {
+  return prisma.emisor.findMany({ where: { tenantId }, orderBy: { createdAt: "asc" } });
+}
+
+// Resuelve el emisor "actual" del panel: el que el usuario eligió (cookie),
+// si existe y pertenece a este tenant, o si no el principal. Centralizado
+// acá para que todas las páginas del dashboard usen el mismo criterio.
+export async function resolverEmisorActual(tenantId: string, emisorIdSeleccionado: string | undefined) {
+  if (emisorIdSeleccionado) {
+    const emisor = await prisma.emisor.findFirst({ where: { id: emisorIdSeleccionado, tenantId } });
+    if (emisor) return emisor;
+  }
+  return obtenerEmisorPrincipal(tenantId);
 }
 
 export interface CrearEmisorInput {
@@ -107,7 +122,35 @@ export async function actualizarHomologacion(
 // Para el panel de plataforma: todos los emisores de todos los tenants.
 export async function listarTodosLosEmisores() {
   return prisma.emisor.findMany({
-    include: { tenant: true, homologaciones: { orderBy: { tipoComprobante: "asc" } } },
+    include: {
+      tenant: true,
+      homologaciones: { orderBy: { tipoComprobante: "asc" } },
+      eventos: { orderBy: { createdAt: "desc" }, take: 5 },
+    },
     orderBy: { createdAt: "asc" },
+  });
+}
+
+// Cambia el ambiente SUNAT de un emisor (Beta <-> Producción) y deja
+// registro de quién lo hizo y cuándo — a diferencia de la homologación (que
+// ya tenía bitácora vía fechaHomologacion), este cambio no tenía ningún
+// rastro. El gate real de seguridad (no enviar a Producción sin homologar)
+// vive en enviarComprobante.ts y no depende de este registro.
+export async function actualizarAmbienteSunat(emisorId: string, ambiente: AmbienteSunat, actorEmail: string) {
+  return prisma.$transaction(async (tx) => {
+    const anterior = await tx.emisor.findUniqueOrThrow({ where: { id: emisorId }, select: { ambienteSunat: true } });
+
+    const emisor = await tx.emisor.update({ where: { id: emisorId }, data: { ambienteSunat: ambiente } });
+
+    await tx.emisorEvento.create({
+      data: {
+        emisorId,
+        tipo: "cambio_ambiente_sunat",
+        detalle: { de: anterior.ambienteSunat, a: ambiente },
+        actorEmail,
+      },
+    });
+
+    return emisor;
   });
 }

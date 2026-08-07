@@ -11,9 +11,16 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
+  // Tras un alta o un reseteo de contraseña por un admin, el usuario debe
+  // elegir una nueva antes de tocar el resto del panel — /cuenta queda
+  // exenta para no generar un loop de redirects.
+  if (session.debeCambiarPassword && request.nextUrl.pathname !== "/cuenta") {
+    return NextResponse.redirect(new URL("/cuenta?forzado=1", request.url));
+  }
+
   return NextResponse.next();
 }
 
 export const config = {
-  matcher: ["/dashboard/:path*", "/admin/:path*"],
+  matcher: ["/dashboard/:path*", "/admin/:path*", "/cuenta"],
 };

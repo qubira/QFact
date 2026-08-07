@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { obtenerSesionActual } from "@/lib/auth/sesionActual";
-import { obtenerEmisorPrincipal } from "@/server/tenants/emisores";
+import { obtenerEmisorActual } from "@/lib/auth/emisorActual";
 import { prisma } from "@/server/db/client";
 import { formatearFechaPeru } from "@/lib/fechaPeru";
 import { EstadoBadge } from "./EstadoBadge";
 import { ConteoMensualBanner } from "./ConteoMensualBanner";
+import { CertificadoVencimientoBanner } from "./CertificadoVencimientoBanner";
 
 export default async function DashboardPage() {
   const sesion = await obtenerSesionActual();
@@ -13,7 +14,7 @@ export default async function DashboardPage() {
     redirect("/login");
   }
 
-  const emisor = await obtenerEmisorPrincipal(sesion.tenantId);
+  const emisor = await obtenerEmisorActual(sesion.tenantId);
   if (!emisor) {
     return <p className="text-sm text-gray-600">Todavía no hay un emisor registrado para tu cuenta.</p>;
   }
@@ -42,6 +43,7 @@ export default async function DashboardPage() {
       </div>
 
       <ConteoMensualBanner emisorId={emisor.id} />
+      <CertificadoVencimientoBanner emisorId={emisor.id} />
 
       <div className="overflow-hidden rounded-lg border border-gray-200 bg-white">
         <table className="min-w-full divide-y divide-gray-200 text-sm">

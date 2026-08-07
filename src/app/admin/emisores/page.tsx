@@ -1,5 +1,6 @@
 import { listarTodosLosEmisores } from "@/server/tenants/emisores";
 import { HomologacionSelect } from "./HomologacionSelect";
+import { AmbienteSunatSelect } from "./AmbienteSunatSelect";
 
 export default async function EmisoresAdminPage() {
   const emisores = await listarTodosLosEmisores();
@@ -8,7 +9,7 @@ export default async function EmisoresAdminPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-lg font-semibold text-gray-900">Emisores</h1>
-        <p className="text-sm text-gray-500">Homologación Beta → Producción por emisor y tipo de comprobante</p>
+        <p className="text-sm text-gray-500">Ambiente SUNAT y homologación Beta → Producción por emisor</p>
       </div>
 
       {emisores.map((emisor) => (
@@ -17,10 +18,14 @@ export default async function EmisoresAdminPage() {
             <p className="text-sm font-semibold text-gray-900">
               {emisor.razonSocial} — RUC {emisor.ruc}
             </p>
-            <p className="text-xs text-gray-500">
-              {emisor.tenant.nombreComercial} · Ambiente {emisor.ambienteSunat}
-            </p>
+            <p className="text-xs text-gray-500">{emisor.tenant.nombreComercial}</p>
           </div>
+
+          <div className="mb-4 flex items-center gap-3 text-sm">
+            <span className="w-36 text-gray-700">Ambiente SUNAT</span>
+            <AmbienteSunatSelect emisorId={emisor.id} actual={emisor.ambienteSunat} />
+          </div>
+
           <div className="space-y-2">
             {emisor.homologaciones.map((homologacion) => (
               <div key={homologacion.id} className="flex items-center gap-3 text-sm">
@@ -33,6 +38,19 @@ export default async function EmisoresAdminPage() {
               </div>
             ))}
           </div>
+
+          {emisor.eventos.length > 0 && (
+            <div className="mt-4 border-t border-gray-100 pt-3">
+              <p className="mb-1 text-xs font-medium text-gray-500">Últimos cambios</p>
+              <ul className="space-y-0.5 text-xs text-gray-500">
+                {emisor.eventos.map((evento) => (
+                  <li key={evento.id}>
+                    {evento.createdAt.toISOString()} — {evento.tipo} por {evento.actorEmail}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </section>
       ))}
 

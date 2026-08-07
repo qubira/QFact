@@ -2,7 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { obtenerSesionActual } from "@/lib/auth/sesionActual";
-import { obtenerEmisorPrincipal } from "@/server/tenants/emisores";
+import { obtenerEmisorActual } from "@/lib/auth/emisorActual";
 import { prisma } from "@/server/db/client";
 import { crearComprobante } from "@/server/comprobantes/crearComprobante";
 import { firmarComprobante } from "@/server/comprobantes/firmarComprobante";
@@ -30,7 +30,7 @@ export async function crearComprobanteAction(
     return { error: "Sesión inválida" };
   }
 
-  const emisor = await obtenerEmisorPrincipal(sesion.tenantId);
+  const emisor = await obtenerEmisorActual(sesion.tenantId);
   if (!emisor) {
     return { error: "No hay un emisor registrado para tu cuenta" };
   }
