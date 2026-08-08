@@ -14,6 +14,15 @@ y revocan desde `/dashboard/api-keys` (o por script con `server/tenants/apiKeys.
 - `GET /api/v1/comprobantes/:id` — detalle con ítems.
 - `GET /api/v1/comprobantes/:id/pdf` — representación impresa.
 
+- `POST /api/v1/guias-remision` — crea, firma y envía una Guía de Remisión
+  Remitente. El envío es **asíncrono** (SUNAT lo procesa por ticket, no
+  devuelve el CDR al toque) — puede volver `201` con `estado: "ENVIADO"` y
+  sin `cdrCodigoRespuesta` todavía; hay que consultar el detalle después
+  para ver si ya se resolvió.
+- `GET /api/v1/guias-remision?limit=20` — lista las guías del emisor.
+- `GET /api/v1/guias-remision/:id` — detalle con ítems y estado del ticket.
+- `GET /api/v1/guias-remision/:id/pdf` — representación impresa.
+
 Errores: `401` (sin API key / inválida), `400` (body inválido), `404` (no
 encontrado o de otro emisor), `422` (error de dominio — límite mensual
 superado, serie inexistente, referencia inválida, etc.), `429` (rate limit

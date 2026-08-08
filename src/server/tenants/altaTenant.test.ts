@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { altaClienteSchema } from "./altaTenant";
+import { altaClienteSchema, agregarEmisorSchema } from "./altaTenant";
 
 const inputValido = {
   nombreComercial: "Cliente de Prueba S.A.C.",
@@ -43,5 +43,31 @@ describe("altaClienteSchema", () => {
     expect(altaClienteSchema.safeParse({ ...inputValido, razonSocial: "" }).success).toBe(false);
     expect(altaClienteSchema.safeParse({ ...inputValido, ubigeo: "" }).success).toBe(false);
     expect(altaClienteSchema.safeParse({ ...inputValido, direccion: "" }).success).toBe(false);
+  });
+});
+
+describe("agregarEmisorSchema", () => {
+  const emisorValido = {
+    ruc: "20123456789",
+    razonSocial: "Sucursal Dos S.A.C.",
+    ubigeo: "150101",
+    direccion: "Av. Siempre Viva 456",
+  };
+
+  it("acepta un input válido (mismos campos de emisor que altaClienteSchema)", () => {
+    expect(agregarEmisorSchema.safeParse(emisorValido).success).toBe(true);
+  });
+
+  it("no exige datos de tenant ni de usuario admin — solo el emisor", () => {
+    const resultado = agregarEmisorSchema.safeParse(emisorValido);
+    expect(resultado.success).toBe(true);
+    if (resultado.success) {
+      expect(resultado.data).not.toHaveProperty("nombreComercial");
+      expect(resultado.data).not.toHaveProperty("emailUsuarioAdmin");
+    }
+  });
+
+  it("rechaza un RUC inválido", () => {
+    expect(agregarEmisorSchema.safeParse({ ...emisorValido, ruc: "123" }).success).toBe(false);
   });
 });

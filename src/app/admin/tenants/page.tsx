@@ -44,6 +44,12 @@ export default async function TenantsAdminPage() {
                 >
                   {tenant.estado}
                 </span>
+                <Link
+                  href={`/admin/tenants/${tenant.id}/nuevo-emisor`}
+                  className="text-xs text-gray-500 underline hover:text-gray-900"
+                >
+                  + Agregar RUC
+                </Link>
                 <SuspenderTenantButton tenantId={tenant.id} estado={tenant.estado} />
               </div>
             </div>
@@ -56,6 +62,19 @@ export default async function TenantsAdminPage() {
                 planes={planesActivos.map((plan) => ({ id: plan.id, nombre: plan.nombre }))}
                 planActualId={suscripcionActiva?.planId ?? null}
               />
+            </div>
+
+            <div className="mb-4 flex items-start gap-3 text-sm">
+              <span className="w-28 shrink-0 text-gray-700">Emisores</span>
+              <div className="text-gray-500">
+                {tenant.emisores.length === 0
+                  ? "Sin emisores todavía"
+                  : tenant.emisores.map((e) => (
+                      <div key={e.id}>
+                        {e.ruc} — {e.razonSocial} ({e.ambienteSunat})
+                      </div>
+                    ))}
+              </div>
             </div>
 
             <div className="border-t border-gray-100 pt-3">

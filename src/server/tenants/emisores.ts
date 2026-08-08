@@ -136,6 +136,15 @@ export async function listarSeries(emisorId: string) {
   return prisma.serie.findMany({ where: { emisorId }, orderBy: { tipoComprobante: "asc" } });
 }
 
+// Scoped por emisorId a propósito: nunca activar/desactivar la serie de otro
+// emisor por más que alguien adivine un id — mismo criterio que revocarApiKey.
+export async function alternarSerieActiva(id: string, emisorId: string, activo: boolean) {
+  const { count } = await prisma.serie.updateMany({ where: { id, emisorId }, data: { activo } });
+  if (count === 0) {
+    throw new Error("Serie no encontrada para este emisor");
+  }
+}
+
 // Acción de plataforma: QUBIRA marca el avance de homologación cuando SUNAT
 // lo confirma (proceso externo, manual). No la puede tocar el propio tenant.
 export async function actualizarHomologacion(

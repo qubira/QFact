@@ -7,6 +7,8 @@ import { EstadoHomologacionBadge } from "./EstadoHomologacionBadge";
 import { SubirCertificadoForm } from "./SubirCertificadoForm";
 import { RegistrarCredencialSolForm } from "./RegistrarCredencialSolForm";
 import { RegistrarCredencialApiGreForm } from "./RegistrarCredencialApiGreForm";
+import { CrearSerieForm } from "./CrearSerieForm";
+import { ToggleSerieActivaButton } from "./ToggleSerieActivaButton";
 import { CertificadoVencimientoBanner } from "../CertificadoVencimientoBanner";
 
 export default async function EmisorPage() {
@@ -58,14 +60,18 @@ export default async function EmisorPage() {
 
       <section className="rounded-lg border border-gray-200 bg-white p-4">
         <h2 className="mb-3 text-sm font-semibold text-gray-900">Series</h2>
-        <ul className="space-y-1 text-sm text-gray-700">
+        <ul className="mb-4 space-y-1 text-sm text-gray-700">
           {series.map((serie) => (
-            <li key={serie.id}>
-              {serie.tipoComprobante}: {serie.serie} — correlativo actual {serie.correlativoActual}
-              {!serie.activo && " (inactiva)"}
+            <li key={serie.id} className="flex items-center gap-2">
+              <span>
+                {serie.tipoComprobante}: {serie.serie} — correlativo actual {serie.correlativoActual}
+                {!serie.activo && " (inactiva)"}
+              </span>
+              <ToggleSerieActivaButton id={serie.id} activo={serie.activo} />
             </li>
           ))}
         </ul>
+        <CrearSerieForm />
       </section>
 
       <section className="rounded-lg border border-gray-200 bg-white p-4">

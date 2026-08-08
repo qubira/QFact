@@ -4,7 +4,8 @@ import { revalidatePath } from "next/cache";
 import { obtenerSesionActual } from "@/lib/auth/sesionActual";
 import { obtenerEmisorActual } from "@/lib/auth/emisorActual";
 import { registrarCertificado } from "@/server/tenants/certificados";
-import { registrarCredencialSol, registrarCredencialApiGre } from "@/server/tenants/emisores";
+import { registrarCredencialSol, registrarCredencialApiGre, crearSerie, alternarSerieActiva } from "@/server/tenants/emisores";
+import { TipoComprobante } from "@/generated/prisma/client";
 
 export interface SubirCertificadoState {
   error?: string;
@@ -87,6 +88,58 @@ export async function registrarCredencialSolAction(
 
   revalidatePath("/dashboard/emisor");
   return { ok: true };
+}
+
+export interface CrearSerieState {
+  error?: string;
+  ok?: boolean;
+}
+
+export async function crearSerieAction(_prevState: CrearSerieState, formData: FormData): Promise<CrearSerieState> {
+  const sesion = await obtenerSesionActual();
+  if (!sesion?.tenantId) {
+    return { error: "Sesión inválida" };
+  }
+
+  const emisor = await obtenerEmisorActual(sesion.tenantId);
+  if (!emisor) {
+    return { error: "No hay un emisor registrado para tu cuenta" };
+  }
+
+  const tipoComprobante = String(formData.get("tipoComprobante") ?? "") as TipoComprobante;
+  const serie = String(formData.get("serie") ?? "").trim().toUpperCase();
+
+  if (!Object.values(TipoComprobante).includes(tipoComprobante) || !serie) {
+    return { error: "Completa el tipo de comprobante y la serie" };
+  }
+
+  try {
+    await crearSerie(emisor.id, tipoComprobante, serie);
+  } catch (error) {
+    return {
+      error: error instanceof Error && error.message.includes("Unique constraint")
+        ? "Ya existe esa serie para ese tipo de comprobante"
+        : "No se pudo crear la serie",
+    };
+  }
+
+  revalidatePath("/dashboard/emisor");
+  return { ok: true };
+}
+
+export async function alternarSerieActivaAction(id: string, activo: boolean): Promise<void> {
+  const sesion = await obtenerSesionActual();
+  if (!sesion?.tenantId) {
+    throw new Error("Sesión inválida");
+  }
+
+  const emisor = await obtenerEmisorActual(sesion.tenantId);
+  if (!emisor) {
+    throw new Error("No hay un emisor registrado para tu cuenta");
+  }
+
+  await alternarSerieActiva(id, emisor.id, activo);
+  revalidatePath("/dashboard/emisor");
 }
 
 export interface RegistrarCredencialApiGreState {

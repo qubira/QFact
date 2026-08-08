@@ -7,6 +7,7 @@ export async function listarTenantsConDetalle() {
     include: {
       suscripciones: { where: { estado: "ACTIVA" }, include: { plan: true }, orderBy: { fechaInicio: "desc" }, take: 1 },
       usuarios: { select: { id: true, email: true, rol: true, activo: true, debeCambiarPassword: true, createdAt: true } },
+      emisores: { select: { id: true, ruc: true, razonSocial: true, ambienteSunat: true }, orderBy: { createdAt: "asc" } },
     },
   });
 }
