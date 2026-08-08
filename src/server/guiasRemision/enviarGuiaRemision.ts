@@ -1,18 +1,65 @@
 import { prisma } from "@/server/db/client";
 import { EstadoComprobante, AmbienteSunat, EstadoHomologacion, TipoComprobante } from "@/generated/prisma/client";
-import { SunatSoapClient } from "@/server/sunat/soap/client";
+import { SunatGreClient, type ConsultaGreResultado } from "@/server/sunat/gre/client";
+import { SunatGreApiError } from "@/server/sunat/gre/errors";
 import { parsearCdr, estadoDesdeCdr } from "@/server/sunat/soap/cdr";
-import { SunatSoapFaultError } from "@/server/sunat/soap/respuesta";
+import { unzipPrimerArchivo, zipXml } from "@/server/sunat/soap/zip";
 import { descifrarSecretoUtf8 } from "@/server/tenants/crypto";
 import { nombreArchivo } from "@/server/sunat/ubl";
 import { env } from "@/lib/env";
 
-// Mismo flujo que server/comprobantes/enviarComprobante.ts (claim atómico,
-// gate de homologación, revertir a FIRMADO en error de red vs RECHAZADO en
-// SOAP Fault) pero apuntando al billService de Guía de Remisión, que es un
-// endpoint distinto al de Factura/Boleta/NC/ND aunque comparte el mismo
-// protocolo SOAP — ver server/sunat/ubl/guiaRemision.ts para la advertencia
-// sobre validación pendiente contra Beta real.
+// Cuántas veces reintentar consultarEnvio() en el mismo request, antes de
+// dejar la guía en ENVIADO con el ticket guardado para consultarlo después
+// (botón "Consultar estado" — ver src/app/dashboard/guias-remision/[id]/actions.ts).
+// No es indefinido: SUNAT documenta el envío como asíncrono, no hay garantía
+// de que el CDR esté listo en segundos.
+const INTENTOS_CONSULTA = 3;
+const ESPERA_ENTRE_INTENTOS_MS = 3000;
+
+function esperar(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function construirCliente(emisor: {
+  ruc: string;
+  ambienteSunat: AmbienteSunat;
+  credencialSol: {
+    usuarioSolCifrado: Uint8Array;
+    claveSolCifrada: Uint8Array;
+    keyVersion: number;
+    apiClientIdCifrado: Uint8Array | null;
+    apiClientSecretCifrado: Uint8Array | null;
+    apiKeyVersion: number | null;
+  } | null;
+}): Promise<SunatGreClient> {
+  const credencial = emisor.credencialSol;
+  if (!credencial) {
+    throw new Error(`El emisor no tiene credenciales SOL registradas`);
+  }
+  if (!credencial.apiClientIdCifrado || !credencial.apiClientSecretCifrado || credencial.apiKeyVersion == null) {
+    throw new Error(
+      `El emisor no tiene credenciales de API SUNAT (client_id/client_secret) registradas — se generan una ` +
+        `sola vez desde el menú SOL ("Credenciales de API SUNAT") y se cargan en Emisor › Credenciales SOL.`,
+    );
+  }
+
+  const usuarioSol = descifrarSecretoUtf8(credencial.usuarioSolCifrado, credencial.keyVersion);
+  const claveSol = descifrarSecretoUtf8(credencial.claveSolCifrada, credencial.keyVersion);
+  const clientId = descifrarSecretoUtf8(credencial.apiClientIdCifrado, credencial.apiKeyVersion);
+  const clientSecret = descifrarSecretoUtf8(credencial.apiClientSecretCifrado, credencial.apiKeyVersion);
+
+  const esBeta = emisor.ambienteSunat === AmbienteSunat.BETA;
+  return new SunatGreClient({
+    authEndpoint: esBeta ? env.sunat.gre.authBetaEndpoint : env.sunat.gre.authProdEndpoint,
+    apiEndpoint: esBeta ? env.sunat.gre.apiBetaEndpoint : env.sunat.gre.apiProdEndpoint,
+    ruc: emisor.ruc,
+    usuarioSol,
+    claveSol,
+    clientId,
+    clientSecret,
+  });
+}
+
 export async function enviarGuiaRemision(guiaRemisionId: string) {
   const guia = await prisma.guiaRemision.findUniqueOrThrow({
     where: { id: guiaRemisionId },
@@ -38,10 +85,7 @@ export async function enviarGuiaRemision(guiaRemisionId: string) {
     }
   }
 
-  const credencial = guia.emisor.credencialSol;
-  if (!credencial) {
-    throw new Error(`El emisor ${guia.emisorId} no tiene credenciales SOL registradas`);
-  }
+  const cliente = await construirCliente(guia.emisor);
 
   const { count } = await prisma.guiaRemision.updateMany({
     where: { id: guiaRemisionId, estado: EstadoComprobante.FIRMADO },
@@ -55,45 +99,43 @@ export async function enviarGuiaRemision(guiaRemisionId: string) {
       guiaRemisionId,
       estadoAnterior: EstadoComprobante.FIRMADO,
       estadoNuevo: EstadoComprobante.ENVIADO,
-      detalle: { origen: "envio-soap-claim" },
+      detalle: { origen: "envio-claim" },
     },
   });
-
-  const usuarioSol = descifrarSecretoUtf8(credencial.usuarioSolCifrado, credencial.keyVersion);
-  const claveSol = descifrarSecretoUtf8(credencial.claveSolCifrada, credencial.keyVersion);
-
-  const endpoint = guia.emisor.ambienteSunat === AmbienteSunat.BETA ? env.sunat.greBetaEndpoint : env.sunat.greProdEndpoint;
-
-  const client = new SunatSoapClient({ endpoint, ruc: guia.emisor.ruc, usuarioSol, claveSol });
 
   const nombre = nombreArchivo(guia.emisor.ruc, TipoComprobante.GUIA_REMISION_REMITENTE, guia.serie, guia.correlativo);
 
   try {
-    const cdrXml = await client.sendBill(nombre, guia.xmlFirmado);
-    return await procesarCdr(guiaRemisionId, cdrXml);
+    const zipBuffer = await zipXml(nombre, guia.xmlFirmado);
+    const { numTicket } = await cliente.enviarGuia(nombre, zipBuffer);
+
+    await prisma.guiaRemision.update({ where: { id: guiaRemisionId }, data: { ticket: numTicket } });
+    await prisma.guiaRemisionEvento.create({
+      data: { guiaRemisionId, estadoAnterior: EstadoComprobante.ENVIADO, estadoNuevo: EstadoComprobante.ENVIADO, detalle: { origen: "ticket-recibido", numTicket } },
+    });
+
+    return await intentarResolverTicket(guiaRemisionId, cliente, numTicket);
   } catch (error) {
-    if (error instanceof SunatSoapFaultError) {
+    if (error instanceof SunatGreApiError) {
       return prisma.$transaction(async (tx) => {
         const actualizado = await tx.guiaRemision.update({
           where: { id: guiaRemisionId },
-          data: {
-            estado: EstadoComprobante.RECHAZADO,
-            cdrCodigoRespuesta: error.faultCode,
-            cdrDescripcion: error.message,
-          },
+          data: { estado: EstadoComprobante.RECHAZADO, cdrCodigoRespuesta: error.cod, cdrDescripcion: error.message },
         });
         await tx.guiaRemisionEvento.create({
           data: {
             guiaRemisionId,
             estadoAnterior: EstadoComprobante.ENVIADO,
             estadoNuevo: EstadoComprobante.RECHAZADO,
-            detalle: { origen: "envio-soap-fault", faultCode: error.faultCode, mensaje: error.message },
+            detalle: { origen: "envio-api-error", cod: error.cod, mensaje: error.message },
           },
         });
         return actualizado;
       });
     }
 
+    // Error de red/infraestructura: más seguro dejarlo reintentable (vuelve
+    // a FIRMADO) que atascado en ENVIADO sin saber si SUNAT llegó a procesarlo.
     await prisma.$transaction(async (tx) => {
       await tx.guiaRemision.update({ where: { id: guiaRemisionId }, data: { estado: EstadoComprobante.FIRMADO } });
       await tx.guiaRemisionEvento.create({
@@ -109,7 +151,68 @@ export async function enviarGuiaRemision(guiaRemisionId: string) {
   }
 }
 
-async function procesarCdr(guiaRemisionId: string, cdrXml: string) {
+// Reintenta la consulta de un ticket ya emitido (guía que quedó en ENVIADO
+// porque el CDR no estuvo listo dentro de los intentos iniciales).
+export async function consultarEstadoGuiaRemision(guiaRemisionId: string) {
+  const guia = await prisma.guiaRemision.findUniqueOrThrow({
+    where: { id: guiaRemisionId },
+    include: { emisor: { include: { credencialSol: true } } },
+  });
+
+  if (guia.estado !== EstadoComprobante.ENVIADO || !guia.ticket) {
+    throw new Error(`La guía ${guiaRemisionId} no tiene un ticket pendiente de consultar`);
+  }
+
+  const cliente = await construirCliente(guia.emisor);
+  return intentarResolverTicket(guiaRemisionId, cliente, guia.ticket, 1);
+}
+
+async function intentarResolverTicket(
+  guiaRemisionId: string,
+  cliente: SunatGreClient,
+  ticket: string,
+  intentos: number = INTENTOS_CONSULTA,
+) {
+  let resultado: ConsultaGreResultado | null = null;
+
+  for (let intento = 0; intento < intentos; intento++) {
+    if (intento > 0) await esperar(ESPERA_ENTRE_INTENTOS_MS);
+    resultado = await cliente.consultarEnvio(ticket);
+    if (resultado.cdrGenerado || resultado.error) break;
+  }
+
+  if (!resultado || (!resultado.cdrGenerado && !resultado.error)) {
+    // Sigue en proceso — se queda en ENVIADO con el ticket guardado, para
+    // reintentar más tarde con consultarEstadoGuiaRemision().
+    return prisma.guiaRemision.findUniqueOrThrow({ where: { id: guiaRemisionId } });
+  }
+
+  if (resultado.error) {
+    return prisma.$transaction(async (tx) => {
+      const actualizado = await tx.guiaRemision.update({
+        where: { id: guiaRemisionId },
+        data: {
+          estado: EstadoComprobante.RECHAZADO,
+          cdrCodigoRespuesta: resultado!.error!.numError,
+          cdrDescripcion: resultado!.error!.desError,
+        },
+      });
+      await tx.guiaRemisionEvento.create({
+        data: {
+          guiaRemisionId,
+          estadoAnterior: EstadoComprobante.ENVIADO,
+          estadoNuevo: EstadoComprobante.RECHAZADO,
+          detalle: { origen: "consulta-error", ...resultado!.error },
+        },
+      });
+      return actualizado;
+    });
+  }
+
+  // cdrGenerado === true: mismo formato de siempre (CDR zipeado en base64) —
+  // se reutiliza toda la infraestructura de zip.ts/cdr.ts del billService.
+  const cdrZip = Buffer.from(resultado.cdrBase64!, "base64");
+  const { contenido: cdrXml } = await unzipPrimerArchivo(cdrZip);
   const cdr = parsearCdr(cdrXml);
   const estadoFinal = estadoDesdeCdr(cdr);
 
@@ -123,7 +226,6 @@ async function procesarCdr(guiaRemisionId: string, cdrXml: string) {
         cdrDescripcion: cdr.descripcion,
       },
     });
-
     await tx.guiaRemisionEvento.create({
       data: {
         guiaRemisionId,
@@ -132,7 +234,6 @@ async function procesarCdr(guiaRemisionId: string, cdrXml: string) {
         detalle: { origen: "cdr", codigoRespuesta: cdr.codigoRespuesta, descripcion: cdr.descripcion, notas: cdr.notas },
       },
     });
-
     return actualizado;
   });
 }

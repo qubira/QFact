@@ -6,6 +6,7 @@ import { DESCRIPCION_MOTIVO_TRASLADO } from "@/server/sunat/catalogs/catalogo20"
 import { esTransportePublico } from "@/server/sunat/catalogs/catalogo18";
 import { EstadoBadge } from "@/app/dashboard/EstadoBadge";
 import { ReenviarGuiaRemisionButton } from "./ReenviarGuiaRemisionButton";
+import { ConsultarEstadoButton } from "./ConsultarEstadoButton";
 
 export default async function GuiaRemisionDetallePage({ params }: { params: Promise<{ id: string }> }) {
   const sesion = await obtenerSesionActual();
@@ -37,6 +38,7 @@ export default async function GuiaRemisionDetallePage({ params }: { params: Prom
         <div className="flex items-center gap-3">
           <EstadoBadge estado={guia.estado} />
           {guia.estado === "FIRMADO" && <ReenviarGuiaRemisionButton id={guia.id} />}
+          {guia.estado === "ENVIADO" && guia.ticket && <ConsultarEstadoButton id={guia.id} />}
           {guia.hashDigest && (
             <a
               href={`/dashboard/guias-remision/${guia.id}/pdf`}
@@ -54,6 +56,13 @@ export default async function GuiaRemisionDetallePage({ params }: { params: Prom
         <div className="rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
           Esta guía está firmada pero no se confirmó el envío a SUNAT. Usa &quot;Reintentar envío&quot; para volver a
           intentarlo.
+        </div>
+      )}
+
+      {guia.estado === "ENVIADO" && guia.ticket && (
+        <div className="rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+          SUNAT todavía está procesando esta guía (ticket {guia.ticket}) — el envío es asíncrono. Usa &quot;Consultar
+          estado&quot; en unos segundos.
         </div>
       )}
 

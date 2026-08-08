@@ -152,15 +152,26 @@ model ApiKey {
   @@map("api_keys")
 }
 
-// Credenciales SOL (WS-Security UsernameToken para billService)
+// Credenciales SOL (WS-Security UsernameToken para billService) y, opcional,
+// las credenciales de la API REST de SUNAT (client_id/client_secret,
+// generadas en el menú SOL bajo "Credenciales de API SUNAT") — las necesita
+// específicamente el envío de Guía de Remisión, que usa OAuth2 + REST en vez
+// del billService SOAP que usan Factura/Boleta/NC/ND. Ver server/sunat/gre/.
 model EmisorCredencialSol {
-  id                String   @id @default(cuid())
-  emisorId          String   @unique
-  emisor            Emisor   @relation(fields: [emisorId], references: [id])
-  usuarioSolCifrado Bytes // AES-256-GCM, envuelto con la Master Key
-  claveSolCifrada   Bytes
-  keyVersion        Int // ver estrategia de rotación
-  updatedAt         DateTime @updatedAt
+  id                     String   @id @default(cuid())
+  emisorId               String   @unique
+  emisor                 Emisor   @relation(fields: [emisorId], references: [id])
+  usuarioSolCifrado      Bytes // AES-256-GCM, envuelto con la Master Key
+  claveSolCifrada        Bytes
+  keyVersion             Int // ver estrategia de rotación — de usuarioSol/claveSol
+  apiClientIdCifrado     Bytes?
+  apiClientSecretCifrado Bytes?
+  // Versión de key PROPIA (no comparte keyVersion de arriba): estos dos
+  // campos se escriben en un momento distinto a usuarioSol/claveSol — si
+  // compartieran keyVersion, rotar la Master Key entre una escritura y la
+  // otra dejaría un par de campos descifrándose con la key equivocada.
+  apiKeyVersion          Int?
+  updatedAt              DateTime @updatedAt
 
   @@map("emisor_credenciales_sol")
 }
@@ -368,6 +379,10 @@ model GuiaRemision {
 
   xmlFirmado         String?
   hashDigest         String?
+  // El envío de GRE por la API REST es asíncrono (a diferencia de sendBill
+  // para Factura/Boleta/NC/ND): SUNAT devuelve un ticket, el CDR se recoge
+  // después consultándolo — ver server/sunat/gre/client.ts.
+  ticket             String?
   cdrXml             Bytes?
   cdrCodigoRespuesta String?
   cdrDescripcion     String?

@@ -55,16 +55,16 @@ describe("construirXmlGuiaRemision", () => {
     expect(json.DespatchAdvice["cbc:DespatchAdviceTypeCode"]["#text"]).toBe("09");
   });
 
-  it("en transporte público incluye CarrierParty y no incluye datos de vehículo/conductor", () => {
+  it("en transporte público incluye CarrierParty en ShipmentStage y no incluye vehículo/conductor", () => {
     const xml = construirXmlGuiaRemision(base);
     const json = parser.parse(xml);
     const stage = json.DespatchAdvice["cac:Shipment"]["cac:ShipmentStage"];
     expect(stage["cac:CarrierParty"]).toBeDefined();
-    expect(stage["cac:TransportMeans"]).toBeUndefined();
     expect(stage["cac:DriverPerson"]).toBeUndefined();
+    expect(json.DespatchAdvice["cac:Shipment"]["cac:TransportHandlingUnit"]).toBeUndefined();
   });
 
-  it("en transporte privado incluye RoadTransport/DriverPerson y no CarrierParty", () => {
+  it("en transporte privado incluye DriverPerson en ShipmentStage y la placa en TransportHandlingUnit", () => {
     const privado: GuiaRemisionXmlInput = {
       ...base,
       transportista: undefined,
@@ -75,9 +75,11 @@ describe("construirXmlGuiaRemision", () => {
     const xml = construirXmlGuiaRemision(privado);
     const json = parser.parse(xml);
     const stage = json.DespatchAdvice["cac:Shipment"]["cac:ShipmentStage"];
-    expect(stage["cac:TransportMeans"]["cac:RoadTransport"]["cbc:LicensePlateID"]).toBe("ABC-123");
     expect(stage["cac:DriverPerson"]["cbc:FirstName"]).toBe("Juan Pérez");
     expect(stage["cac:CarrierParty"]).toBeUndefined();
+    expect(json.DespatchAdvice["cac:Shipment"]["cac:TransportHandlingUnit"]["cac:TransportEquipment"]["cbc:ID"]).toBe(
+      "ABC-123",
+    );
   });
 
   it("incluye el motivo de traslado (catálogo 20) en cbc:HandlingCode", () => {
@@ -94,11 +96,12 @@ describe("construirXmlGuiaRemision", () => {
     expect(peso["@unitCode"]).toBe("KGM");
   });
 
-  it("incluye direcciones de partida y llegada", () => {
+  it("incluye la dirección de llegada en Delivery/DeliveryAddress y la de partida anidada en Delivery/Despatch/DespatchAddress", () => {
     const xml = construirXmlGuiaRemision(base);
     const json = parser.parse(xml);
-    expect(json.DespatchAdvice["cac:Shipment"]["cac:OriginAddress"]["cbc:ID"]).toBe("150101");
-    expect(json.DespatchAdvice["cac:Shipment"]["cac:Delivery"]["cac:DeliveryAddress"]["cbc:ID"]).toBe("150102");
+    const delivery = json.DespatchAdvice["cac:Shipment"]["cac:Delivery"];
+    expect(delivery["cac:DeliveryAddress"]["cbc:ID"]["#text"]).toBe("150102");
+    expect(delivery["cac:Despatch"]["cac:DespatchAddress"]["cbc:ID"]["#text"]).toBe("150101");
   });
 
   it("incluye cada ítem como cac:DespatchLine", () => {

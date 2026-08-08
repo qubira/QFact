@@ -1,19 +1,20 @@
 import { create } from "xmlbuilder2";
 import { z } from "zod";
-import { formatearFechaPeru } from "@/lib/fechaPeru";
+import { formatearFechaPeru, formatearHoraPeru } from "@/lib/fechaPeru";
 import { CODIGO_TIPO_DOCUMENTO } from "@/server/sunat/catalogs/catalogo01";
 import { esTransportePublico } from "@/server/sunat/catalogs/catalogo18";
 import { TipoComprobante } from "@/generated/prisma/client";
 import { NAMESPACES_COMUNES, extensionesUbl, firmaPlaceholder, idDocumento } from "./comun";
 
-// ADVERTENCIA: a diferencia de invoice.ts/creditNote.ts/debitNote.ts, esta
-// estructura fue probada contra un envío real a SUNAT Beta (RUC
-// 10764275981) y SUNAT la RECHAZÓ — SOAP Fault 306 ("No se puede
-// leer/parsear el archivo XML"), sin apuntar a un campo específico. El
-// resto del pipeline (auth, SOAP, firma XMLDSig) sí quedó confirmado
-// funcionando. Falta seguir iterando la estructura del XML antes de usar
-// esto con un cliente real — ver el detalle y las sospechas principales en
-// server/sunat/ubl/README.md.
+// Estructura confirmada contra un envío real a SUNAT Beta (RUC 10764275981)
+// Y contra la plantilla de Greenter (librería PHP de referencia del
+// ecosistema, con miles de emisores reales en producción) — ver
+// server/sunat/ubl/README.md para el historial de la primera versión, que
+// SUNAT rechazó con fault 306 por tener mal ubicados varios elementos
+// (PartyIdentification en vez de CustomerAssignedAccountID, OriginAddress
+// como hermano de Delivery en vez de anidado en Delivery/Despatch, placa de
+// vehículo en ShipmentStage en vez de en TransportHandlingUnit, etc.).
+// Pendiente todavía: repetir el envío real con esta versión corregida.
 
 const itemGuiaSchema = z.object({
   numeroItem: z.number().int().positive(),
@@ -64,24 +65,23 @@ export const guiaRemisionXmlSchema = z
 
 export type GuiaRemisionXmlInput = z.infer<typeof guiaRemisionXmlSchema>;
 
-function despatchSupplierParty(emisor: GuiaRemisionXmlInput["emisor"]) {
+// Mismo patrón interno que partySupplier/partyCustomer en comun.ts
+// (Party/PartyIdentification/PartyLegalEntity) — la diferencia con Invoice
+// es solo el nombre del tag contenedor (DespatchSupplierParty/
+// DeliveryCustomerParty en vez de AccountingSupplierParty/AccountingCustomerParty).
+function partyConDocumento(tipoDoc: string, numDoc: string, razonSocial: string) {
   return {
-    "cac:DespatchSupplierParty": {
-      "cbc:CustomerAssignedAccountID": { "@schemeID": "6", "#": emisor.ruc },
-      "cac:Party": {
-        "cac:PartyLegalEntity": { "cbc:RegistrationName": emisor.razonSocial },
+    "cac:Party": {
+      "cac:PartyIdentification": {
+        "cbc:ID": {
+          "@schemeID": tipoDoc,
+          "@schemeName": "Documento de Identidad",
+          "@schemeAgencyName": "PE:SUNAT",
+          "@schemeURI": "urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo06",
+          "#": numDoc,
+        },
       },
-    },
-  };
-}
-
-function deliveryCustomerParty(destinatario: GuiaRemisionXmlInput["destinatario"]) {
-  return {
-    "cac:DeliveryCustomerParty": {
-      "cbc:CustomerAssignedAccountID": { "@schemeID": destinatario.tipoDoc, "#": destinatario.numDoc },
-      "cac:Party": {
-        "cac:PartyLegalEntity": { "cbc:RegistrationName": destinatario.razonSocial },
-      },
+      "cac:PartyLegalEntity": { "cbc:RegistrationName": razonSocial },
     },
   };
 }
@@ -99,7 +99,7 @@ function despatchLine(item: GuiaRemisionXmlInput["items"][number]) {
 }
 
 function shipmentStage(data: GuiaRemisionXmlInput) {
-  const transporte = esTransportePublico(data.modalidadTraslado)
+  const carrierOChofer = esTransportePublico(data.modalidadTraslado)
     ? {
         "cac:CarrierParty": {
           "cac:PartyIdentification": {
@@ -109,11 +109,14 @@ function shipmentStage(data: GuiaRemisionXmlInput) {
         },
       }
     : {
-        "cac:TransportMeans": {
-          "cac:RoadTransport": { "cbc:LicensePlateID": data.vehiculo!.placa },
-        },
         "cac:DriverPerson": {
-          "cbc:ID": { "@schemeID": data.conductor!.tipoDoc, "#": data.conductor!.numDoc },
+          "cbc:ID": {
+            "@schemeID": data.conductor!.tipoDoc,
+            "@schemeName": "Documento de Identidad",
+            "@schemeAgencyName": "PE:SUNAT",
+            "@schemeURI": "urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo06",
+            "#": data.conductor!.numDoc,
+          },
           "cbc:FirstName": data.conductor!.nombres,
         },
       };
@@ -122,11 +125,34 @@ function shipmentStage(data: GuiaRemisionXmlInput) {
     "cac:ShipmentStage": {
       "cbc:TransportModeCode": {
         "@listName": "Modalidad de traslado",
+        "@listAgencyName": "PE:SUNAT",
         "@listURI": "urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo18",
         "#": data.modalidadTraslado,
       },
       "cac:TransitPeriod": { "cbc:StartDate": formatearFechaPeru(data.fechaInicioTraslado) },
-      ...transporte,
+      ...carrierOChofer,
+    },
+  };
+}
+
+function delivery(data: GuiaRemisionXmlInput) {
+  return {
+    "cac:Delivery": {
+      "cac:DeliveryAddress": {
+        "cbc:ID": { "@schemeAgencyName": "PE:INEI", "@schemeName": "Ubigeos", "#": data.llegada.ubigeo },
+        "cac:AddressLine": { "cbc:Line": data.llegada.direccion },
+      },
+      // La dirección de partida va anidada acá, NO como hermano de Delivery
+      // — confirmado contra la plantilla de referencia (Greenter). La
+      // primera versión de este builder la tenía mal ubicada (cac:OriginAddress
+      // como hijo directo de cac:Shipment), lo que probablemente causó el
+      // rechazo real con fault 306.
+      "cac:Despatch": {
+        "cac:DespatchAddress": {
+          "cbc:ID": { "@schemeAgencyName": "PE:INEI", "@schemeName": "Ubigeos", "#": data.partida.ubigeo },
+          "cac:AddressLine": { "cbc:Line": data.partida.direccion },
+        },
+      },
     },
   };
 }
@@ -134,7 +160,7 @@ function shipmentStage(data: GuiaRemisionXmlInput) {
 function shipment(data: GuiaRemisionXmlInput) {
   return {
     "cac:Shipment": {
-      "cbc:ID": "1",
+      "cbc:ID": "SUNAT_Envio",
       "cbc:HandlingCode": {
         "@listAgencyName": "PE:SUNAT",
         "@listName": "Motivo de traslado",
@@ -143,20 +169,17 @@ function shipment(data: GuiaRemisionXmlInput) {
       },
       ...(data.motivoTrasladoDescripcion ? { "cbc:HandlingInstructions": data.motivoTrasladoDescripcion } : {}),
       "cbc:GrossWeightMeasure": { "@unitCode": data.pesoBrutoUnidadMedida, "#": data.pesoBrutoTotal },
-      ...(data.numeroBultos
-        ? { "cac:TransportHandlingUnit": { "cbc:TransportHandlingUnitQuantity": data.numeroBultos } }
-        : {}),
-      "cac:Delivery": {
-        "cac:DeliveryAddress": {
-          "cbc:ID": data.llegada.ubigeo,
-          "cac:AddressLine": { "cbc:Line": data.llegada.direccion },
-        },
-      },
-      "cac:OriginAddress": {
-        "cbc:ID": data.partida.ubigeo,
-        "cac:AddressLine": { "cbc:Line": data.partida.direccion },
-      },
+      // Bultos: hijo directo de Shipment, no anidado en TransportHandlingUnit
+      // (ese elemento es para contenedores/precintos o el vehículo, no bultos).
+      ...(data.numeroBultos ? { "cbc:TotalTransportHandlingUnitQuantity": data.numeroBultos } : {}),
       ...shipmentStage(data),
+      ...delivery(data),
+      // Placa del vehículo (transporte privado) va en TransportHandlingUnit,
+      // no en ShipmentStage/TransportMeans (ese elemento no existe en el
+      // esquema real de SUNAT para esta versión de GRE).
+      ...(!esTransportePublico(data.modalidadTraslado)
+        ? { "cac:TransportHandlingUnit": { "cac:TransportEquipment": { "cbc:ID": data.vehiculo!.placa } } }
+        : {}),
     },
   };
 }
@@ -170,19 +193,28 @@ export function construirXmlGuiaRemision(input: GuiaRemisionXmlInput): string {
       ...NAMESPACES_COMUNES,
       ...extensionesUbl(),
       "cbc:UBLVersionID": "2.1",
-      "cbc:CustomizationID": "2.0",
+      // "1.0", no "2.0" como Invoice/CreditNote/DebitNote: confirmado con un
+      // rechazo real (fault 2112, "CustomizationID - La version del
+      // documento no es correcta") contra el billService SOAP clásico de
+      // GRE. "2.0" es lo que exige el sistema de recepción MÁS NUEVO de
+      // SUNAT para guías (API REST api-cpe.sunat.gob.pe), no este endpoint.
+      "cbc:CustomizationID": "1.0",
       "cbc:ID": idDocumento(data.serie, data.correlativo),
       "cbc:IssueDate": formatearFechaPeru(data.fechaEmision),
+      "cbc:IssueTime": formatearHoraPeru(data.fechaEmision),
       "cbc:DespatchAdviceTypeCode": {
-        "@listID": "0101",
         "@listAgencyName": "PE:SUNAT",
         "@listName": "Tipo de Documento",
         "@listURI": "urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo01",
         "#": CODIGO_TIPO_DOCUMENTO[TipoComprobante.GUIA_REMISION_REMITENTE],
       },
       ...firmaPlaceholder(data.emisor.ruc, data.emisor.razonSocial),
-      ...despatchSupplierParty(data.emisor),
-      ...deliveryCustomerParty(data.destinatario),
+      "cac:DespatchSupplierParty": partyConDocumento("6", data.emisor.ruc, data.emisor.razonSocial),
+      "cac:DeliveryCustomerParty": partyConDocumento(
+        data.destinatario.tipoDoc,
+        data.destinatario.numDoc,
+        data.destinatario.razonSocial,
+      ),
       ...shipment(data),
       "cac:DespatchLine": data.items.map(despatchLine),
     },

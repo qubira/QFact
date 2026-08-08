@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { obtenerSesionActual } from "@/lib/auth/sesionActual";
 import { obtenerEmisorActual } from "@/lib/auth/emisorActual";
 import { registrarCertificado } from "@/server/tenants/certificados";
-import { registrarCredencialSol } from "@/server/tenants/emisores";
+import { registrarCredencialSol, registrarCredencialApiGre } from "@/server/tenants/emisores";
 
 export interface SubirCertificadoState {
   error?: string;
@@ -84,6 +84,47 @@ export async function registrarCredencialSolAction(
   }
 
   await registrarCredencialSol(emisor.id, usuarioSol, claveSol);
+
+  revalidatePath("/dashboard/emisor");
+  return { ok: true };
+}
+
+export interface RegistrarCredencialApiGreState {
+  error?: string;
+  ok?: boolean;
+}
+
+export async function registrarCredencialApiGreAction(
+  _prevState: RegistrarCredencialApiGreState,
+  formData: FormData,
+): Promise<RegistrarCredencialApiGreState> {
+  const sesion = await obtenerSesionActual();
+  if (!sesion?.tenantId) {
+    return { error: "Sesión inválida" };
+  }
+
+  const emisor = await obtenerEmisorActual(sesion.tenantId);
+  if (!emisor) {
+    return { error: "No hay un emisor registrado para tu cuenta" };
+  }
+
+  const clientId = String(formData.get("clientId") ?? "").trim();
+  const clientSecret = String(formData.get("clientSecret") ?? "");
+
+  if (!clientId || !clientSecret) {
+    return { error: "Completa client_id y client_secret" };
+  }
+
+  try {
+    await registrarCredencialApiGre(emisor.id, clientId, clientSecret);
+  } catch (error) {
+    return {
+      error:
+        error instanceof Error
+          ? error.message
+          : "No se pudo guardar — primero hay que cargar las credenciales SOL (usuario/clave)",
+    };
+  }
 
   revalidatePath("/dashboard/emisor");
   return { ok: true };

@@ -81,6 +81,32 @@ export async function tieneCredencialSol(emisorId: string): Promise<boolean> {
   return registro !== null;
 }
 
+// client_id/client_secret de la API REST de SUNAT ("Credenciales de API
+// SUNAT" en el menú SOL) — los necesita el envío de Guía de Remisión, ver
+// server/sunat/gre/client.ts. Requiere que ya exista un registro de
+// credenciales SOL (usuario/clave) para este emisor.
+export async function registrarCredencialApiGre(emisorId: string, clientId: string, clientSecret: string) {
+  const idCifrado = cifrarSecreto(clientId);
+  const secretCifrado = cifrarSecreto(clientSecret);
+
+  return prisma.emisorCredencialSol.update({
+    where: { emisorId },
+    data: {
+      apiClientIdCifrado: idCifrado.ciphertext,
+      apiClientSecretCifrado: secretCifrado.ciphertext,
+      apiKeyVersion: idCifrado.keyVersion,
+    },
+  });
+}
+
+export async function tieneCredencialApiGre(emisorId: string): Promise<boolean> {
+  const registro = await prisma.emisorCredencialSol.findUnique({
+    where: { emisorId },
+    select: { apiClientIdCifrado: true },
+  });
+  return registro?.apiClientIdCifrado != null;
+}
+
 export async function crearSerie(emisorId: string, tipoComprobante: TipoComprobante, serie: string) {
   return prisma.serie.create({ data: { emisorId, tipoComprobante, serie } });
 }
