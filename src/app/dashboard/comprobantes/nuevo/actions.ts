@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { obtenerSesionActual } from "@/lib/auth/sesionActual";
 import { obtenerEmisorActual } from "@/lib/auth/emisorActual";
 import { prisma } from "@/server/db/client";
-import { crearComprobante } from "@/server/comprobantes/crearComprobante";
+import { crearComprobante, type CrearComprobanteInput } from "@/server/comprobantes/crearComprobante";
 import { firmarComprobante } from "@/server/comprobantes/firmarComprobante";
 import { enviarComprobante } from "@/server/comprobantes/enviarComprobante";
 import { EstadoComprobante, TipoComprobante } from "@/generated/prisma/client";
@@ -35,7 +35,7 @@ export async function crearComprobanteAction(
     return { error: "No hay un emisor registrado para tu cuenta" };
   }
 
-  const tipoComprobante = String(formData.get("tipoComprobante")) as TipoComprobante;
+  const tipoComprobante = String(formData.get("tipoComprobante")) as CrearComprobanteInput["tipoComprobante"];
   const moneda = String(formData.get("moneda") ?? "PEN");
   const clienteTipoDoc = String(formData.get("clienteTipoDoc"));
   const clienteNumDoc = String(formData.get("clienteNumDoc"));

@@ -15,10 +15,24 @@ const itemSchema = z.object({
   tipoAfectacionIgv: z.string().min(1),
 });
 
-const crearComprobanteSchema = z
+// Explícito en vez de z.nativeEnum(TipoComprobante): este módulo solo crea
+// comprobantes de pago (con subtotal/igv/total/cliente). GUIA_REMISION_REMITENTE
+// no tiene monto ni "cliente" — se crea por server/guiasRemision/crearGuiaRemision.ts,
+// que es quien conoce su propio esquema. Sin este límite, TipoComprobante.nativeEnum
+// aceptaría GUIA_REMISION_REMITENTE acá igual, reservando un correlativo para un
+// registro que después fallaría al armar el XML (mismo tipo de bug que ya se
+// corrigió una vez para Nota de Crédito/Débito sin referencia).
+const TIPOS_COMPROBANTE_DE_PAGO = [
+  TipoComprobante.FACTURA,
+  TipoComprobante.BOLETA,
+  TipoComprobante.NOTA_CREDITO,
+  TipoComprobante.NOTA_DEBITO,
+] as const;
+
+export const crearComprobanteSchema = z
   .object({
     emisorId: z.string().min(1),
-    tipoComprobante: z.nativeEnum(TipoComprobante),
+    tipoComprobante: z.enum(TIPOS_COMPROBANTE_DE_PAGO),
     serie: z.string().min(1),
     fechaEmision: z.date(),
     moneda: z.string().default("PEN"),

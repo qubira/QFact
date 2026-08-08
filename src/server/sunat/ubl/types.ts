@@ -41,8 +41,17 @@ const documentoReferenciaSchema = z.object({
   correlativo: z.number().int().positive(),
 });
 
+// Solo comprobantes de pago (con monto y cliente) — GUIA_REMISION_REMITENTE
+// tiene su propio DTO y su propio builder, ver server/sunat/ubl/guiaRemision.ts.
+const TIPOS_COMPROBANTE_DE_PAGO = [
+  TipoComprobante.FACTURA,
+  TipoComprobante.BOLETA,
+  TipoComprobante.NOTA_CREDITO,
+  TipoComprobante.NOTA_DEBITO,
+] as const;
+
 export const comprobanteXmlSchema = z.object({
-  tipoComprobante: z.nativeEnum(TipoComprobante),
+  tipoComprobante: z.enum(TIPOS_COMPROBANTE_DE_PAGO),
   serie: z.string().min(1),
   correlativo: z.number().int().positive(),
   fechaEmision: z.date(),

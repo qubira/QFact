@@ -27,7 +27,10 @@ export async function obtenerComprobanteParaXml(comprobanteId: string): Promise<
       : DESCRIPCION_MOTIVO_NOTA_DEBITO[motivoCodigo]);
 
   return {
-    tipoComprobante: comprobante.tipoComprobante,
+    // El cast es seguro: crearComprobante.ts restringe tipoComprobante a los
+    // 4 tipos de comprobante de pago al crear la fila — un Comprobante nunca
+    // llega a existir con GUIA_REMISION_REMITENTE.
+    tipoComprobante: comprobante.tipoComprobante as ComprobanteXmlInput["tipoComprobante"],
     serie: comprobante.serie,
     correlativo: comprobante.correlativo,
     fechaEmision: comprobante.fechaEmision,

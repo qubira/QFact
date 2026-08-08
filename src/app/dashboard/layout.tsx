@@ -44,6 +44,9 @@ export default async function DashboardLayout({ children }: { children: React.Re
             <Link href="/dashboard/comprobantes/nuevo" className="text-gray-700 hover:text-gray-900">
               Nuevo comprobante
             </Link>
+            <Link href="/dashboard/guias-remision" className="text-gray-700 hover:text-gray-900">
+              Guías de Remisión
+            </Link>
             <Link href="/dashboard/emisor" className="text-gray-700 hover:text-gray-900">
               Emisor
             </Link>

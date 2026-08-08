@@ -7,7 +7,10 @@ import { montoEnLetras } from "@/server/sunat/ubl/montoEnLetras";
 import { idDocumento } from "@/server/sunat/ubl/comun";
 import { construirContenidoQr } from "./qrContent";
 
-const NOMBRE_DOCUMENTO: Record<TipoComprobante, string> = {
+// Record<ComprobanteXmlInput["tipoComprobante"], ...> (no el TipoComprobante
+// de Prisma completo) — este PDF es solo para comprobantes de pago; la Guía
+// de Remisión tiene su propio módulo, ver server/pdf/generarPdfGuiaRemision.ts.
+const NOMBRE_DOCUMENTO: Record<ComprobanteXmlInput["tipoComprobante"], string> = {
   [TipoComprobante.FACTURA]: "FACTURA ELECTRÓNICA",
   [TipoComprobante.BOLETA]: "BOLETA DE VENTA ELECTRÓNICA",
   [TipoComprobante.NOTA_CREDITO]: "NOTA DE CRÉDITO ELECTRÓNICA",

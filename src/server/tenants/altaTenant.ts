@@ -12,6 +12,7 @@ const SERIES_POR_TIPO: Record<TipoComprobante, string> = {
   [TipoComprobante.BOLETA]: "B001",
   [TipoComprobante.NOTA_CREDITO]: "FC01",
   [TipoComprobante.NOTA_DEBITO]: "FD01",
+  [TipoComprobante.GUIA_REMISION_REMITENTE]: "T001",
 };
 
 export const altaClienteSchema = z.object({

@@ -17,8 +17,17 @@ const itemSchema = z.object({
   codigoProducto: z.string().optional(),
 });
 
+// Solo comprobantes de pago — Guía de Remisión no tiene API todavía (ver
+// gap analysis) y de todos modos no encaja en este body (sin monto/cliente).
+const TIPOS_COMPROBANTE_DE_PAGO = [
+  TipoComprobante.FACTURA,
+  TipoComprobante.BOLETA,
+  TipoComprobante.NOTA_CREDITO,
+  TipoComprobante.NOTA_DEBITO,
+] as const;
+
 const bodySchema = z.object({
-  tipoComprobante: z.nativeEnum(TipoComprobante),
+  tipoComprobante: z.enum(TIPOS_COMPROBANTE_DE_PAGO),
   moneda: z.string().length(3).default("PEN"),
   cliente: z.object({
     tipoDoc: z.string().min(1),

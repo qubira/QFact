@@ -41,6 +41,7 @@ enum TipoComprobante {
   BOLETA
   NOTA_CREDITO
   NOTA_DEBITO
+  GUIA_REMISION_REMITENTE
 }
 
 enum EstadoHomologacion {
@@ -125,6 +126,7 @@ model Emisor {
   homologaciones   EmisorHomologacion[]
   series           Serie[]
   comprobantes     Comprobante[]
+  guiasRemision    GuiaRemision[]
   conteosMensuales ConteoMensualEmisor[]
   apiKeys          ApiKey[]
   eventos          EmisorEvento[]
@@ -224,7 +226,8 @@ model Serie {
   activo            Boolean         @default(true)
   createdAt         DateTime        @default(now())
 
-  comprobantes Comprobante[]
+  comprobantes  Comprobante[]
+  guiasRemision GuiaRemision[]
 
   @@unique([emisorId, tipoComprobante, serie])
   @@map("series")
@@ -269,8 +272,9 @@ model Comprobante {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  items   ComprobanteItem[]
-  eventos ComprobanteEvento[]
+  items         ComprobanteItem[]
+  eventos       ComprobanteEvento[]
+  guiasRemision GuiaRemision[]
 
   @@unique([emisorId, tipoComprobante, serie, correlativo])
   @@index([emisorId, fechaEmision])
@@ -308,6 +312,103 @@ model ComprobanteEvento {
 
   @@index([comprobanteId])
   @@map("comprobante_eventos")
+}
+
+// ---------------------------------------------------------------------------
+// Guía de Remisión Remitente — documento sin monto, sustenta el traslado de
+// bienes. Modelo separado de Comprobante (no comparte subtotal/igv/total ni
+// "cliente"/"destinatario") pero reutiliza Serie/EmisorHomologacion/
+// EstadoComprobante vía TipoComprobante.GUIA_REMISION_REMITENTE — mismo
+// gate Beta->Producción y misma numeración por serie que el resto.
+// ---------------------------------------------------------------------------
+
+model GuiaRemision {
+  id          String @id @default(cuid())
+  emisorId    String
+  emisor      Emisor @relation(fields: [emisorId], references: [id])
+  serieId     String
+  serieRef    Serie  @relation(fields: [serieId], references: [id])
+  serie       String
+  correlativo Int
+
+  fechaEmision DateTime
+
+  motivoTraslado            String // catálogo 20
+  motivoTrasladoDescripcion String?
+  modalidadTraslado         String // catálogo 18: "01" público, "02" privado
+  pesoBrutoTotal            Decimal  @db.Decimal(12, 3)
+  pesoBrutoUnidadMedida     String   @default("KGM")
+  numeroBultos              Int?
+  fechaInicioTraslado       DateTime
+
+  destinatarioTipoDoc     String
+  destinatarioNumDoc      String
+  destinatarioRazonSocial String
+
+  partidaUbigeo    String
+  partidaDireccion String
+  llegadaUbigeo    String
+  llegadaDireccion String
+
+  // Modalidad pública (transportista)
+  transportistaTipoDoc     String?
+  transportistaNumDoc      String?
+  transportistaRazonSocial String?
+
+  // Modalidad privada (vehículo propio)
+  vehiculoPlaca    String?
+  conductorTipoDoc String?
+  conductorNumDoc  String?
+  conductorNombres String?
+
+  documentoRelacionadoId String?
+  documentoRelacionado   Comprobante? @relation(fields: [documentoRelacionadoId], references: [id])
+
+  estado EstadoComprobante @default(BORRADOR)
+
+  xmlFirmado         String?
+  hashDigest         String?
+  cdrXml             Bytes?
+  cdrCodigoRespuesta String?
+  cdrDescripcion     String?
+  pdfUrl             String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  items   GuiaRemisionItem[]
+  eventos GuiaRemisionEvento[]
+
+  @@unique([emisorId, serie, correlativo])
+  @@index([emisorId, fechaEmision])
+  @@index([emisorId, estado])
+  @@map("guias_remision")
+}
+
+model GuiaRemisionItem {
+  id             String       @id @default(cuid())
+  guiaRemisionId String
+  guiaRemision   GuiaRemision @relation(fields: [guiaRemisionId], references: [id])
+  numeroItem     Int
+  codigoProducto String?
+  descripcion    String
+  unidadMedida   String
+  cantidad       Decimal      @db.Decimal(12, 3)
+
+  @@map("guia_remision_items")
+}
+
+model GuiaRemisionEvento {
+  id             String             @id @default(cuid())
+  guiaRemisionId String
+  guiaRemision   GuiaRemision       @relation(fields: [guiaRemisionId], references: [id])
+  estadoAnterior EstadoComprobante?
+  estadoNuevo    EstadoComprobante
+  detalle        Json?
+  createdAt      DateTime           @default(now())
+
+  @@index([guiaRemisionId])
+  @@map("guia_remision_eventos")
 }
 
 // ---------------------------------------------------------------------------
