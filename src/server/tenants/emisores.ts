@@ -1,5 +1,10 @@
 import { prisma } from "@/server/db/client";
-import { AmbienteSunat, TipoComprobante, EstadoHomologacion } from "@/generated/prisma/client";
+import { AmbienteSunat, TipoComprobante, EstadoHomologacion, RegimenTributario } from "@/generated/prisma/client";
+import {
+  esComprobantePermitidoEnRegimen,
+  seriesPorDefectoParaRegimen,
+  validarRegimenParaRuc,
+} from "@/server/sunat/regimenes";
 import { cifrarSecreto } from "./crypto";
 
 export interface CrearTenantInput {
@@ -40,15 +45,99 @@ export interface CrearEmisorInput {
   nombreComercial?: string;
   ubigeo: string;
   direccion: string;
+  regimenTributario?: RegimenTributario;
+  categoriaNrus?: number | null;
+  coeficienteRenta?: number | null;
   ambienteSunat?: AmbienteSunat;
 }
 
 export async function crearEmisor(input: CrearEmisorInput) {
+  const regimen = input.regimenTributario ?? RegimenTributario.RMT;
+  const validacion = validarRegimenParaRuc(regimen, input.ruc);
+  if (!validacion.valido) {
+    throw new Error(validacion.mensaje);
+  }
+
   return prisma.emisor.create({
     data: {
       ...input,
+      regimenTributario: regimen,
+      categoriaNrus: regimen === RegimenTributario.NRUS ? (input.categoriaNrus ?? 1) : null,
+      coeficienteRenta:
+        regimen === RegimenTributario.RMT || regimen === RegimenTributario.RG
+          ? (input.coeficienteRenta ?? null)
+          : null,
       ambienteSunat: input.ambienteSunat ?? AmbienteSunat.BETA,
     },
+  });
+}
+
+export interface ActualizarEmisorInput {
+  razonSocial: string;
+  nombreComercial?: string | null;
+  ubigeo: string;
+  direccion: string;
+  regimenTributario: RegimenTributario;
+  categoriaNrus?: number | null;
+  coeficienteRenta?: number | null;
+}
+
+// Actualiza los datos fiscales y régimen tributario del emisor. Si cambia de
+// régimen (ej. NRUS -> RER/RMT/RG), aprovisiona automáticamente las series
+// faltantes para el nuevo régimen y registra el cambio en EmisorEvento.
+export async function actualizarDatosEmisor(
+  emisorId: string,
+  input: ActualizarEmisorInput,
+  actorEmail: string,
+) {
+  return prisma.$transaction(async (tx) => {
+    const actual = await tx.emisor.findUniqueOrThrow({ where: { id: emisorId } });
+
+    const validacion = validarRegimenParaRuc(input.regimenTributario, actual.ruc);
+    if (!validacion.valido) {
+      throw new Error(validacion.mensaje);
+    }
+
+    const emisor = await tx.emisor.update({
+      where: { id: emisorId },
+      data: {
+        razonSocial: input.razonSocial.trim(),
+        nombreComercial: input.nombreComercial?.trim() || null,
+        ubigeo: input.ubigeo.trim(),
+        direccion: input.direccion.trim(),
+        regimenTributario: input.regimenTributario,
+        categoriaNrus:
+          input.regimenTributario === RegimenTributario.NRUS ? (input.categoriaNrus ?? 1) : null,
+        coeficienteRenta:
+          input.regimenTributario === RegimenTributario.RMT || input.regimenTributario === RegimenTributario.RG
+            ? (input.coeficienteRenta ?? null)
+            : null,
+      },
+    });
+
+    // Garantizar series mínimas del régimen seleccionado (ej. al pasar de NRUS a RER/RMT/RG)
+    for (const { tipoComprobante, serie } of seriesPorDefectoParaRegimen(input.regimenTributario)) {
+      await tx.serie.upsert({
+        where: { emisorId_tipoComprobante_serie: { emisorId, tipoComprobante, serie } },
+        create: { emisorId, tipoComprobante, serie },
+        update: {},
+      });
+    }
+
+    await tx.emisorEvento.create({
+      data: {
+        emisorId,
+        tipo: "actualizacion_datos_emisor",
+        detalle: {
+          regimenAnterior: actual.regimenTributario,
+          regimenNuevo: input.regimenTributario,
+          categoriaNrus: emisor.categoriaNrus,
+        },
+        actorEmail,
+      },
+    });
+
+    return emisor;
   });
 }
 
@@ -107,8 +196,56 @@ export async function tieneCredencialApiGre(emisorId: string): Promise<boolean> 
   return registro?.apiClientIdCifrado != null;
 }
 
+export function validarFormatoSerieSunat(tipoComprobante: TipoComprobante, serie: string): string | null {
+  const normalizada = serie.trim().toUpperCase();
+  if (!/^[A-Z0-9]{4}$/.test(normalizada)) {
+    return "La serie debe tener exactamente 4 caracteres alfanuméricos (ej. F001, B001, FC01, BC01, T001).";
+  }
+  const prefijo = normalizada[0];
+  if (tipoComprobante === TipoComprobante.FACTURA && prefijo !== "F") {
+    return "Las series de Factura deben empezar con 'F' (ej. F001).";
+  }
+  if (tipoComprobante === TipoComprobante.BOLETA && prefijo !== "B") {
+    return "Las series de Boleta deben empezar con 'B' (ej. B001).";
+  }
+  if (
+    (tipoComprobante === TipoComprobante.NOTA_CREDITO || tipoComprobante === TipoComprobante.NOTA_DEBITO) &&
+    prefijo !== "F" &&
+    prefijo !== "B"
+  ) {
+    return "Las series de Nota de Crédito/Débito deben empezar con 'F' (si afecta Factura) o 'B' (si afecta Boleta).";
+  }
+  if (tipoComprobante === TipoComprobante.GUIA_REMISION_REMITENTE && prefijo !== "T") {
+    return "Las series de Guía de Remisión Remitente deben empezar con 'T' (ej. T001).";
+  }
+  return null;
+}
+
 export async function crearSerie(emisorId: string, tipoComprobante: TipoComprobante, serie: string) {
-  return prisma.serie.create({ data: { emisorId, tipoComprobante, serie } });
+  const normalizada = serie.trim().toUpperCase();
+  const errorFormato = validarFormatoSerieSunat(tipoComprobante, normalizada);
+  if (errorFormato) {
+    throw new Error(errorFormato);
+  }
+
+  const emisor = await prisma.emisor.findUniqueOrThrow({
+    where: { id: emisorId },
+    select: { regimenTributario: true },
+  });
+  if (!esComprobantePermitidoEnRegimen(emisor.regimenTributario, tipoComprobante)) {
+    throw new Error(
+      `El régimen ${emisor.regimenTributario} no permite emitir ${tipoComprobante}.`,
+    );
+  }
+  if (
+    emisor.regimenTributario === RegimenTributario.NRUS &&
+    (tipoComprobante === TipoComprobante.NOTA_CREDITO || tipoComprobante === TipoComprobante.NOTA_DEBITO) &&
+    !normalizada.startsWith("B")
+  ) {
+    throw new Error("En el Nuevo RUS las Notas de Crédito/Débito solo afectan Boletas y deben empezar con 'B' (ej. BC01).");
+  }
+
+  return prisma.serie.create({ data: { emisorId, tipoComprobante, serie: normalizada } });
 }
 
 // Inicializa el registro de homologación (PENDIENTE) para los tipos de

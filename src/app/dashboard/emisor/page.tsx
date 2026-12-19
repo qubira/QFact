@@ -3,12 +3,20 @@ import { obtenerSesionActual } from "@/lib/auth/sesionActual";
 import { obtenerEmisorActual } from "@/lib/auth/emisorActual";
 import { listarHomologaciones, listarSeries, tieneCredencialSol, tieneCredencialApiGre } from "@/server/tenants/emisores";
 import { obtenerInfoCertificadoActivo } from "@/server/tenants/certificados";
+import {
+  esRuc10,
+  etiquetaTipoContribuyente,
+  extraerDniDeRuc10,
+  validarDigitoVerificadorRuc,
+} from "@/server/sunat/ruc";
+import { REGIMENES_TRIBUTARIOS } from "@/server/sunat/regimenes";
 import { EstadoHomologacionBadge } from "./EstadoHomologacionBadge";
 import { SubirCertificadoForm } from "./SubirCertificadoForm";
 import { RegistrarCredencialSolForm } from "./RegistrarCredencialSolForm";
 import { RegistrarCredencialApiGreForm } from "./RegistrarCredencialApiGreForm";
 import { CrearSerieForm } from "./CrearSerieForm";
 import { ToggleSerieActivaButton } from "./ToggleSerieActivaButton";
+import { EditarEmisorForm } from "./EditarEmisorForm";
 import { CertificadoVencimientoBanner } from "../CertificadoVencimientoBanner";
 
 export default async function EmisorPage() {
@@ -32,30 +40,70 @@ export default async function EmisorPage() {
     ]);
 
   const certificadoVigente = certificado ? certificado.fechaVencimiento > new Date() : false;
+  const ruc10 = esRuc10(emisor.ruc);
+  const dniTitular = extraerDniDeRuc10(emisor.ruc);
+  const rucDigitoOk = validarDigitoVerificadorRuc(emisor.ruc);
+  const infoRegimen = REGIMENES_TRIBUTARIOS[emisor.regimenTributario];
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-lg font-semibold text-gray-900">Emisor</h1>
+        <h1 className="text-lg font-semibold text-gray-900">Emisor y Régimen Tributario</h1>
         <p className="text-sm text-gray-500">
-          {emisor.razonSocial} — RUC {emisor.ruc}
+          {emisor.razonSocial} — RUC {emisor.ruc} ({etiquetaTipoContribuyente(emisor.ruc)})
         </p>
       </div>
 
       <CertificadoVencimientoBanner emisorId={emisor.id} />
 
-      <section className="rounded-lg border border-gray-200 bg-white p-4">
-        <h2 className="mb-3 text-sm font-semibold text-gray-900">Datos</h2>
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm">
-          <dt className="text-gray-500">Razón social</dt>
-          <dd className="text-gray-900">{emisor.razonSocial}</dd>
-          <dt className="text-gray-500">RUC</dt>
-          <dd className="text-gray-900">{emisor.ruc}</dd>
-          <dt className="text-gray-500">Dirección</dt>
-          <dd className="text-gray-900">{emisor.direccion}</dd>
-          <dt className="text-gray-500">Ambiente SUNAT</dt>
-          <dd className="text-gray-900">{emisor.ambienteSunat}</dd>
+      <section className="rounded-lg border border-gray-200 bg-white p-4 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-gray-900">Datos fiscales y régimen tributario</h2>
+          <div className="flex items-center gap-2 text-xs">
+            <span className="rounded-full bg-gray-100 px-2.5 py-0.5 font-medium text-gray-800">
+              {infoRegimen.nombreCorto}
+            </span>
+            <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-gray-700">
+              Ambiente {emisor.ambienteSunat}
+            </span>
+          </div>
+        </div>
+
+        <dl className="grid grid-cols-1 gap-x-6 gap-y-1 text-xs text-gray-600 sm:grid-cols-3">
+          <div>
+            <dt className="text-gray-400">RUC</dt>
+            <dd className="font-medium text-gray-900">
+              {emisor.ruc}{" "}
+              {rucDigitoOk ? (
+                <span className="text-green-700">(válido)</span>
+              ) : (
+                <span className="text-amber-700">(dígito verificador no estándar)</span>
+              )}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-gray-400">Tipo de contribuyente</dt>
+            <dd className="font-medium text-gray-900">{etiquetaTipoContribuyente(emisor.ruc)}</dd>
+          </div>
+          {dniTitular && (
+            <div>
+              <dt className="text-gray-400">DNI asociado al RUC 10</dt>
+              <dd className="font-medium text-gray-900">{dniTitular}</dd>
+            </div>
+          )}
         </dl>
+
+        <EditarEmisorForm
+          ruc={emisor.ruc}
+          esRuc10={ruc10}
+          razonSocial={emisor.razonSocial}
+          nombreComercial={emisor.nombreComercial}
+          ubigeo={emisor.ubigeo}
+          direccion={emisor.direccion}
+          regimenTributario={emisor.regimenTributario}
+          categoriaNrus={emisor.categoriaNrus}
+          coeficienteRenta={emisor.coeficienteRenta ? emisor.coeficienteRenta.toString() : null}
+        />
       </section>
 
       <section className="rounded-lg border border-gray-200 bg-white p-4">
@@ -64,14 +112,14 @@ export default async function EmisorPage() {
           {series.map((serie) => (
             <li key={serie.id} className="flex items-center gap-2">
               <span>
-                {serie.tipoComprobante}: {serie.serie} — correlativo actual {serie.correlativoActual}
+                {serie.tipoComprobante}: <strong>{serie.serie}</strong> — correlativo actual {serie.correlativoActual}
                 {!serie.activo && " (inactiva)"}
               </span>
               <ToggleSerieActivaButton id={serie.id} activo={serie.activo} />
             </li>
           ))}
         </ul>
-        <CrearSerieForm />
+        <CrearSerieForm regimenTributario={emisor.regimenTributario} />
       </section>
 
       <section className="rounded-lg border border-gray-200 bg-white p-4">
@@ -79,7 +127,7 @@ export default async function EmisorPage() {
         <ul className="space-y-2 text-sm text-gray-700">
           {homologaciones.map((homologacion) => (
             <li key={homologacion.id} className="flex items-center gap-2">
-              <span className="w-36">{homologacion.tipoComprobante}</span>
+              <span className="w-44">{homologacion.tipoComprobante}</span>
               <EstadoHomologacionBadge estado={homologacion.estado} />
             </li>
           ))}
@@ -87,7 +135,7 @@ export default async function EmisorPage() {
       </section>
 
       <section className="rounded-lg border border-gray-200 bg-white p-4">
-        <h2 className="mb-3 text-sm font-semibold text-gray-900">Certificado digital</h2>
+        <h2 className="mb-3 text-sm font-semibold text-gray-900">Certificado digital (.pfx)</h2>
         {certificado ? (
           <div className="mb-4 space-y-1 text-sm text-gray-700">
             <p>Entidad certificadora: {certificado.entidadCertificadora}</p>

@@ -9,32 +9,25 @@ import {
   formatearMonto,
   idDocumento,
   legalMonetaryTotal,
+  notasLeyendaDocumento,
   partyCustomer,
   partySupplier,
+  pricingLine,
   taxTotalDocumento,
   taxTotalItem,
 } from "./comun";
 import { montoEnLetras } from "./montoEnLetras";
 
 function debitNoteLine(moneda: string, item: ComprobanteXmlInput["items"][number]) {
+  const { pricingReference, price } = pricingLine(moneda, item);
   return {
     "cbc:ID": item.numeroItem,
     "cbc:DebitedQuantity": { "@unitCode": item.unidadMedida, "#": item.cantidad },
     "cbc:LineExtensionAmount": { "@currencyID": moneda, "#": formatearMonto(item.valorVenta) },
-    // Exigido por la guía oficial SUNAT de Nota de Débito (confirmado por un
-    // rechazo real en Beta, error 3270 — sin esto SUNAT no puede validar el
-    // precio unitario informado contra sus propios cálculos).
-    "cac:PricingReference": {
-      "cac:AlternativeConditionPrice": {
-        "cbc:PriceAmount": { "@currencyID": moneda, "#": formatearMonto(item.precioUnitario) },
-        "cbc:PriceTypeCode": "01",
-      },
-    },
+    ...pricingReference,
     ...taxTotalItem(moneda, item),
     "cac:Item": { "cbc:Description": item.descripcion },
-    "cac:Price": {
-      "cbc:PriceAmount": { "@currencyID": moneda, "#": formatearMonto(item.valorUnitario) },
-    },
+    ...price,
   };
 }
 
@@ -48,16 +41,13 @@ export function construirXmlDebitNote(data: ComprobanteXmlInput): string {
       "cbc:CustomizationID": "2.0",
       "cbc:ID": idDocumento(data.serie, data.correlativo),
       "cbc:IssueDate": formatearFechaPeru(data.fechaEmision),
-      "cbc:Note": {
-        "@languageLocaleID": "1000",
-        "#": montoEnLetras(Number(data.total), data.moneda),
-      },
+      ...notasLeyendaDocumento(montoEnLetras(Number(data.total), data.moneda), data.total, data.items),
       "cbc:DocumentCurrencyCode": data.moneda,
       ...discrepancyResponseYReferencia(data),
       ...firmaPlaceholder(data.emisor.ruc, data.emisor.razonSocial),
       ...partySupplier(data.emisor),
       ...partyCustomer(data.cliente),
-      ...taxTotalDocumento(data.moneda, data.subtotal, data.igv, data.items[0].tipoAfectacionIgv),
+      ...taxTotalDocumento(data.moneda, data.igv, data.items),
       ...legalMonetaryTotal(data.moneda, data.subtotal, data.total, "cac:RequestedMonetaryTotal"),
       "cac:DebitNoteLine": data.items.map((item) => debitNoteLine(data.moneda, item)),
     },

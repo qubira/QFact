@@ -75,4 +75,23 @@ describe("calcularTotales", () => {
     expect(resultado.total.toString()).toBe("0");
     expect(resultado.items).toEqual([]);
   });
+
+  it("desglosa correctamente gravadas, exoneradas, inafectas, exportación y gratuitas sin sumar gratuitas al total", () => {
+    const resultado = calcularTotales([
+      item({ numeroItem: 1, tipoAfectacionIgv: "10", cantidad: 1, valorUnitario: 100 }),
+      item({ numeroItem: 2, tipoAfectacionIgv: "20", cantidad: 1, valorUnitario: 50 }),
+      item({ numeroItem: 3, tipoAfectacionIgv: "30", cantidad: 1, valorUnitario: 40 }),
+      item({ numeroItem: 4, tipoAfectacionIgv: "40", cantidad: 1, valorUnitario: 30 }),
+      item({ numeroItem: 5, tipoAfectacionIgv: "21", cantidad: 1, valorUnitario: 25 }),
+    ]);
+
+    expect(resultado.opGravadas.toString()).toBe("100");
+    expect(resultado.opExoneradas.toString()).toBe("50");
+    expect(resultado.opInafectas.toString()).toBe("40");
+    expect(resultado.opExportacion.toString()).toBe("30");
+    expect(resultado.opGratuitas.toString()).toBe("25");
+    expect(resultado.subtotal.toString()).toBe("220");
+    expect(resultado.igv.toString()).toBe("18");
+    expect(resultado.total.toString()).toBe("238");
+  });
 });

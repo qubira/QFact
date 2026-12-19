@@ -1,4 +1,6 @@
 import { listarTodosLosEmisores } from "@/server/tenants/emisores";
+import { REGIMENES_TRIBUTARIOS } from "@/server/sunat/regimenes";
+import { etiquetaTipoContribuyente } from "@/server/sunat/ruc";
 import { HomologacionSelect } from "./HomologacionSelect";
 import { AmbienteSunatSelect } from "./AmbienteSunatSelect";
 
@@ -16,9 +18,14 @@ export default async function EmisoresAdminPage() {
         <section key={emisor.id} className="rounded-lg border border-gray-200 bg-white p-4">
           <div className="mb-3">
             <p className="text-sm font-semibold text-gray-900">
-              {emisor.razonSocial} — RUC {emisor.ruc}
+              {emisor.razonSocial} — RUC {emisor.ruc}{" "}
+              <span className="ml-1 rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700">
+                {REGIMENES_TRIBUTARIOS[emisor.regimenTributario].nombreCorto}
+              </span>
             </p>
-            <p className="text-xs text-gray-500">{emisor.tenant.nombreComercial}</p>
+            <p className="text-xs text-gray-500">
+              {emisor.tenant.nombreComercial} · {etiquetaTipoContribuyente(emisor.ruc)}
+            </p>
           </div>
 
           <div className="mb-4 flex items-center gap-3 text-sm">

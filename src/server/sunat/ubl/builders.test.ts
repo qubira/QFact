@@ -93,8 +93,61 @@ describe("construirXmlInvoice — regresión de bugs reales de SUNAT Beta", () =
       const taxCategory = linea["cac:TaxTotal"]["cac:TaxSubtotal"]["cac:TaxCategory"];
       expect(taxCategory["cbc:TaxExemptionReasonCode"]).toBeDefined();
     }
-    const taxCategoryDocumento = json.Invoice["cac:TaxTotal"]["cac:TaxSubtotal"]["cac:TaxCategory"];
-    expect(taxCategoryDocumento["cbc:TaxExemptionReasonCode"]).toBeDefined();
+    const taxSubtotalsDocumento = json.Invoice["cac:TaxTotal"]["cac:TaxSubtotal"];
+    expect(Array.isArray(taxSubtotalsDocumento)).toBe(true);
+    expect(taxSubtotalsDocumento).toHaveLength(2);
+    expect(taxSubtotalsDocumento[0]["cac:TaxCategory"]["cac:TaxScheme"]["cbc:ID"]).toBe("1000");
+    expect(taxSubtotalsDocumento[1]["cac:TaxCategory"]["cac:TaxScheme"]["cbc:ID"]).toBe("9997");
+    expect(taxSubtotalsDocumento[1]["cac:TaxCategory"]["cac:TaxScheme"]["cbc:Name"]).toBe("EXO");
+  });
+
+  it("soporta forma de pago a Crédito con cuotas (Cuota001, Cuota002)", () => {
+    const xml = construirXmlInvoice(
+      baseFactura({
+        condicionPago: "Credito",
+        cuotas: [
+          { monto: "59.00", fechaVencimiento: "2026-09-07" },
+          { monto: "59.00", fechaVencimiento: "2026-10-07" },
+        ],
+      }),
+    );
+    const json = parser.parse(xml);
+    const paymentTerms = json.Invoice["cac:PaymentTerms"];
+
+    expect(Array.isArray(paymentTerms)).toBe(true);
+    expect(paymentTerms).toHaveLength(3);
+    expect(paymentTerms[0]["cbc:PaymentMeansID"]).toBe("Credito");
+    expect(paymentTerms[0]["cbc:Amount"]["#text"]).toBe("118.00");
+    expect(paymentTerms[1]["cbc:PaymentMeansID"]).toBe("Cuota001");
+    expect(paymentTerms[1]["cbc:PaymentDueDate"]).toBe("2026-09-07");
+    expect(paymentTerms[2]["cbc:PaymentMeansID"]).toBe("Cuota002");
+  });
+
+  it("emite leyenda 1002 y PriceTypeCode 02 en comprobante 100% gratuito", () => {
+    const itemGratuito = {
+      ...itemGravado,
+      tipoAfectacionIgv: "21",
+      igv: "0",
+      precioUnitario: "100",
+      totalItem: "0",
+    };
+    const xml = construirXmlInvoice(
+      baseFactura({
+        items: [itemGratuito],
+        subtotal: "0",
+        igv: "0",
+        total: "0",
+      }),
+    );
+    const json = parser.parse(xml);
+    const notas = json.Invoice["cbc:Note"];
+    expect(Array.isArray(notas)).toBe(true);
+    expect(notas.some((n: { "@languageLocaleID": string }) => n["@languageLocaleID"] === "1002")).toBe(true);
+
+    const linea = json.Invoice["cac:InvoiceLine"];
+    expect(linea["cac:PricingReference"]["cac:AlternativeConditionPrice"]["cbc:PriceTypeCode"]).toBe("02");
+    expect(linea["cac:Price"]["cbc:PriceAmount"]["#text"]).toBe("0.00");
+    expect(linea["cac:TaxTotal"]["cac:TaxSubtotal"]["cac:TaxCategory"]["cac:TaxScheme"]["cbc:ID"]).toBe("9996");
   });
 
   // Error 3244: falta cac:PaymentTerms (FormaPago) en Factura/Boleta.

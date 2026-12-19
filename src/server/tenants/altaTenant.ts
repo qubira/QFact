@@ -1,37 +1,43 @@
 import { z } from "zod";
-import { Prisma } from "@/generated/prisma/client";
+import { Prisma, RegimenTributario, TipoComprobante } from "@/generated/prisma/client";
 import { prisma } from "@/server/db/client";
-import { TipoComprobante } from "@/generated/prisma/client";
 import { hashPassword } from "@/lib/auth/password";
+import { seriesPorDefectoParaRegimen, validarRegimenParaRuc } from "@/server/sunat/regimenes";
 import { generarPasswordTemporal } from "./usuarios";
 
-// Series por defecto al dar de alta un emisor — mismo criterio que
-// prisma/seed.ts. El tenant puede crear series adicionales después desde
-// /dashboard/emisor (ver server/tenants/series.ts).
-const SERIES_POR_TIPO: Record<TipoComprobante, string> = {
-  [TipoComprobante.FACTURA]: "F001",
-  [TipoComprobante.BOLETA]: "B001",
-  [TipoComprobante.NOTA_CREDITO]: "FC01",
-  [TipoComprobante.NOTA_DEBITO]: "FD01",
-  [TipoComprobante.GUIA_REMISION_REMITENTE]: "T001",
-};
-
-const emisorSchema = z.object({
+const emisorBaseSchema = z.object({
   ruc: z.string().regex(/^\d{11}$/, "El RUC debe tener 11 dígitos"),
   razonSocial: z.string().min(1),
   nombreComercialEmisor: z.string().optional(),
   ubigeo: z.string().min(1),
   direccion: z.string().min(1),
+  regimenTributario: z.nativeEnum(RegimenTributario).default(RegimenTributario.RMT),
+  categoriaNrus: z.number().int().min(1).max(2).optional().nullable(),
+  coeficienteRenta: z.number().min(0).max(1).optional().nullable(),
 });
 
+function validarRegimenEnSchema(
+  data: { ruc: string; regimenTributario: RegimenTributario },
+  ctx: z.RefinementCtx,
+) {
+  const validacion = validarRegimenParaRuc(data.regimenTributario, data.ruc);
+  if (!validacion.valido) {
+    ctx.addIssue({
+      code: "custom",
+      message: validacion.mensaje ?? "Régimen tributario inválido para este RUC",
+      path: ["regimenTributario"],
+    });
+  }
+}
+
+export const agregarEmisorSchema = emisorBaseSchema.superRefine(validarRegimenEnSchema);
+
 // Crea un Emisor (en BETA, como corresponde antes de homologar) + series por
-// defecto + registros de homologación PENDIENTE — el núcleo que comparten
-// altaClienteNuevo (cliente completo) y agregarEmisor (un RUC más para un
-// tenant que ya existe).
+// defecto acordes al régimen tributario + registros de homologación PENDIENTE.
 async function crearEmisorConSeriesYHomologacion(
   tx: Prisma.TransactionClient,
   tenantId: string,
-  data: z.infer<typeof emisorSchema>,
+  data: z.output<typeof emisorBaseSchema>,
 ) {
   const emisor = await tx.emisor.create({
     data: {
@@ -41,11 +47,17 @@ async function crearEmisorConSeriesYHomologacion(
       nombreComercial: data.nombreComercialEmisor,
       ubigeo: data.ubigeo,
       direccion: data.direccion,
+      regimenTributario: data.regimenTributario,
+      categoriaNrus: data.regimenTributario === RegimenTributario.NRUS ? (data.categoriaNrus ?? 1) : null,
+      coeficienteRenta:
+        data.regimenTributario === RegimenTributario.RMT || data.regimenTributario === RegimenTributario.RG
+          ? (data.coeficienteRenta ?? null)
+          : null,
       ambienteSunat: "BETA",
     },
   });
 
-  for (const [tipoComprobante, serie] of Object.entries(SERIES_POR_TIPO) as [TipoComprobante, string][]) {
+  for (const { tipoComprobante, serie } of seriesPorDefectoParaRegimen(data.regimenTributario)) {
     await tx.serie.create({ data: { emisorId: emisor.id, tipoComprobante, serie } });
   }
 
@@ -56,14 +68,16 @@ async function crearEmisorConSeriesYHomologacion(
   return emisor;
 }
 
-export const altaClienteSchema = z.object({
-  nombreComercial: z.string().min(1),
-  emailContacto: z.string().email(),
-  emailUsuarioAdmin: z.string().email(),
-  ...emisorSchema.shape,
-});
+export const altaClienteSchema = z
+  .object({
+    nombreComercial: z.string().min(1),
+    emailContacto: z.string().email(),
+    emailUsuarioAdmin: z.string().email(),
+    ...emisorBaseSchema.shape,
+  })
+  .superRefine(validarRegimenEnSchema);
 
-export type AltaClienteInput = z.infer<typeof altaClienteSchema>;
+export type AltaClienteInput = z.input<typeof altaClienteSchema>;
 
 export interface AltaClienteResultado {
   tenantId: string;
@@ -71,11 +85,6 @@ export interface AltaClienteResultado {
   usuarioAdmin: { email: string; passwordTemporal: string };
 }
 
-// Da de alta un cliente nuevo de punta a punta: Tenant + Emisor + series por
-// defecto + homologación + el primer usuario TENANT_ADMIN. Todo en una sola
-// transacción — si el RUC ya existe (constraint unique), no queda nada a medias.
-// Las credenciales SOL y el certificado los carga el propio tenant después
-// desde /dashboard/emisor (son secretos que QUBIRA no debería manipular).
 export async function altaClienteNuevo(input: AltaClienteInput): Promise<AltaClienteResultado> {
   const data = altaClienteSchema.parse(input);
 
@@ -105,12 +114,8 @@ export async function altaClienteNuevo(input: AltaClienteInput): Promise<AltaCli
   });
 }
 
-export const agregarEmisorSchema = emisorSchema;
-export type AgregarEmisorInput = z.infer<typeof agregarEmisorSchema>;
+export type AgregarEmisorInput = z.input<typeof agregarEmisorSchema>;
 
-// Agrega un RUC más a un tenant que ya existe — mismo núcleo que
-// altaClienteNuevo (Emisor + series + homologación) pero sin crear Tenant
-// ni usuario, porque ya existen.
 export async function agregarEmisor(tenantId: string, input: AgregarEmisorInput) {
   const data = agregarEmisorSchema.parse(input);
 

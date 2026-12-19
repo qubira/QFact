@@ -1,6 +1,7 @@
 "use server";
 
 import { ZodError } from "zod";
+import { RegimenTributario } from "@/generated/prisma/client";
 import { obtenerSesionActual } from "@/lib/auth/sesionActual";
 import { altaClienteNuevo } from "@/server/tenants/altaTenant";
 
@@ -19,6 +20,10 @@ export async function altaClienteAction(_prevState: AltaClienteState, formData: 
     return { error: "No autorizado" };
   }
 
+  const regimenRaw = String(formData.get("regimenTributario") ?? "RMT") as RegimenTributario;
+  const categoriaRaw = String(formData.get("categoriaNrus") ?? "").trim();
+  const coeficienteRaw = String(formData.get("coeficienteRenta") ?? "").trim();
+
   try {
     const resultado = await altaClienteNuevo({
       nombreComercial: String(formData.get("nombreComercial") ?? "").trim(),
@@ -28,6 +33,9 @@ export async function altaClienteAction(_prevState: AltaClienteState, formData: 
       nombreComercialEmisor: String(formData.get("nombreComercialEmisor") ?? "").trim() || undefined,
       ubigeo: String(formData.get("ubigeo") ?? "").trim(),
       direccion: String(formData.get("direccion") ?? "").trim(),
+      regimenTributario: regimenRaw,
+      categoriaNrus: categoriaRaw ? Number(categoriaRaw) : undefined,
+      coeficienteRenta: coeficienteRaw ? Number(coeficienteRaw) : undefined,
       emailUsuarioAdmin: String(formData.get("emailUsuarioAdmin") ?? "").trim(),
     });
     return { resultado };

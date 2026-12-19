@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { TipoComprobante } from "@/generated/prisma/client";
+import { RegimenTributario, TipoComprobante } from "@/generated/prisma/client";
 
 // Input del módulo UBL: no depende de Prisma directamente (lo arma
 // server/comprobantes/obtenerParaXml.ts a partir del Comprobante ya
@@ -11,6 +11,7 @@ const emisorSchema = z.object({
   nombreComercial: z.string().optional(),
   ubigeo: z.string().min(1),
   direccion: z.string().min(1),
+  regimenTributario: z.nativeEnum(RegimenTributario).optional(),
 });
 
 const clienteSchema = z.object({
@@ -41,6 +42,13 @@ const documentoReferenciaSchema = z.object({
   correlativo: z.number().int().positive(),
 });
 
+export const cuotaPagoSchema = z.object({
+  monto: z.string(),
+  fechaVencimiento: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha de vencimiento debe ser YYYY-MM-DD"),
+});
+
+export type CuotaPago = z.infer<typeof cuotaPagoSchema>;
+
 // Solo comprobantes de pago (con monto y cliente) — GUIA_REMISION_REMITENTE
 // tiene su propio DTO y su propio builder, ver server/sunat/ubl/guiaRemision.ts.
 const TIPOS_COMPROBANTE_DE_PAGO = [
@@ -62,6 +70,8 @@ export const comprobanteXmlSchema = z.object({
   subtotal: z.string(),
   igv: z.string(),
   total: z.string(),
+  condicionPago: z.enum(["Contado", "Credito"]).optional(),
+  cuotas: z.array(cuotaPagoSchema).optional(),
   // Solo para NOTA_CREDITO / NOTA_DEBITO
   documentoReferencia: documentoReferenciaSchema.optional(),
   motivoCodigo: z.string().optional(),

@@ -70,4 +70,13 @@ describe("agregarEmisorSchema", () => {
   it("rechaza un RUC inválido", () => {
     expect(agregarEmisorSchema.safeParse({ ...emisorValido, ruc: "123" }).success).toBe(false);
   });
+
+  it("permite NRUS solo con RUC 10 y lo rechaza con RUC 20", () => {
+    expect(
+      agregarEmisorSchema.safeParse({ ...emisorValido, ruc: "10764275981", regimenTributario: "NRUS" }).success,
+    ).toBe(true);
+    expect(
+      agregarEmisorSchema.safeParse({ ...emisorValido, ruc: "20123456789", regimenTributario: "NRUS" }).success,
+    ).toBe(false);
+  });
 });

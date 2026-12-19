@@ -4,8 +4,77 @@ import { revalidatePath } from "next/cache";
 import { obtenerSesionActual } from "@/lib/auth/sesionActual";
 import { obtenerEmisorActual } from "@/lib/auth/emisorActual";
 import { registrarCertificado } from "@/server/tenants/certificados";
-import { registrarCredencialSol, registrarCredencialApiGre, crearSerie, alternarSerieActiva } from "@/server/tenants/emisores";
-import { TipoComprobante } from "@/generated/prisma/client";
+import {
+  actualizarDatosEmisor,
+  alternarSerieActiva,
+  crearSerie,
+  registrarCredencialApiGre,
+  registrarCredencialSol,
+} from "@/server/tenants/emisores";
+import { RegimenTributario, TipoComprobante } from "@/generated/prisma/client";
+
+export interface ActualizarEmisorState {
+  error?: string;
+  ok?: boolean;
+}
+
+export async function actualizarDatosEmisorAction(
+  _prevState: ActualizarEmisorState,
+  formData: FormData,
+): Promise<ActualizarEmisorState> {
+  const sesion = await obtenerSesionActual();
+  if (!sesion?.tenantId) {
+    return { error: "Sesión inválida" };
+  }
+
+  const emisor = await obtenerEmisorActual(sesion.tenantId);
+  if (!emisor) {
+    return { error: "No hay un emisor registrado para tu cuenta" };
+  }
+
+  const razonSocial = String(formData.get("razonSocial") ?? "").trim();
+  const nombreComercial = String(formData.get("nombreComercial") ?? "").trim() || null;
+  const ubigeo = String(formData.get("ubigeo") ?? "").trim();
+  const direccion = String(formData.get("direccion") ?? "").trim();
+  const regimenTributario = String(formData.get("regimenTributario") ?? "") as RegimenTributario;
+  const categoriaNrusRaw = String(formData.get("categoriaNrus") ?? "").trim();
+  const coeficienteRentaRaw = String(formData.get("coeficienteRenta") ?? "").trim();
+
+  if (!razonSocial || !ubigeo || !direccion || !Object.values(RegimenTributario).includes(regimenTributario)) {
+    return { error: "Completa razón social, ubigeo, dirección y régimen tributario." };
+  }
+
+  const categoriaNrus = categoriaNrusRaw ? Number(categoriaNrusRaw) : null;
+  const coeficienteRenta = coeficienteRentaRaw ? Number(coeficienteRentaRaw) : null;
+
+  if (coeficienteRenta !== null && (Number.isNaN(coeficienteRenta) || coeficienteRenta < 0 || coeficienteRenta > 1)) {
+    return { error: "El coeficiente de renta debe estar entre 0 y 1 (ej. 0.0150)." };
+  }
+
+  try {
+    await actualizarDatosEmisor(
+      emisor.id,
+      {
+        razonSocial,
+        nombreComercial,
+        ubigeo,
+        direccion,
+        regimenTributario,
+        categoriaNrus,
+        coeficienteRenta,
+      },
+      sesion.email,
+    );
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "No se pudieron actualizar los datos del emisor" };
+  }
+
+  revalidatePath("/dashboard/emisor");
+  revalidatePath("/dashboard");
+  revalidatePath("/dashboard/tributos");
+  revalidatePath("/dashboard/comprobantes/nuevo");
+  return { ok: true };
+}
 
 export interface SubirCertificadoState {
   error?: string;
@@ -117,9 +186,12 @@ export async function crearSerieAction(_prevState: CrearSerieState, formData: Fo
     await crearSerie(emisor.id, tipoComprobante, serie);
   } catch (error) {
     return {
-      error: error instanceof Error && error.message.includes("Unique constraint")
-        ? "Ya existe esa serie para ese tipo de comprobante"
-        : "No se pudo crear la serie",
+      error:
+        error instanceof Error && error.message.includes("Unique constraint")
+          ? "Ya existe esa serie para ese tipo de comprobante"
+          : error instanceof Error
+            ? error.message
+            : "No se pudo crear la serie",
     };
   }
 

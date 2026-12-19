@@ -1,15 +1,14 @@
 import PDFDocument from "pdfkit";
 import QRCode from "qrcode";
 import { formatearFechaPeru } from "@/lib/fechaPeru";
-import { TipoComprobante } from "@/generated/prisma/client";
+import { RegimenTributario, TipoComprobante } from "@/generated/prisma/client";
 import type { ComprobanteXmlInput } from "@/server/sunat/ubl";
 import { montoEnLetras } from "@/server/sunat/ubl/montoEnLetras";
 import { idDocumento } from "@/server/sunat/ubl/comun";
+import { desglosarItemsPorAfectacion } from "@/server/comprobantes/calculos";
+import { REGIMENES_TRIBUTARIOS } from "@/server/sunat/regimenes";
 import { construirContenidoQr } from "./qrContent";
 
-// Record<ComprobanteXmlInput["tipoComprobante"], ...> (no el TipoComprobante
-// de Prisma completo) — este PDF es solo para comprobantes de pago; la Guía
-// de Remisión tiene su propio módulo, ver server/pdf/generarPdfGuiaRemision.ts.
 const NOMBRE_DOCUMENTO: Record<ComprobanteXmlInput["tipoComprobante"], string> = {
   [TipoComprobante.FACTURA]: "FACTURA ELECTRÓNICA",
   [TipoComprobante.BOLETA]: "BOLETA DE VENTA ELECTRÓNICA",
@@ -17,19 +16,20 @@ const NOMBRE_DOCUMENTO: Record<ComprobanteXmlInput["tipoComprobante"], string> =
   [TipoComprobante.NOTA_DEBITO]: "NOTA DE DÉBITO ELECTRÓNICA",
 };
 
-function formatearMonto(valor: string): string {
+function formatearMonto(valor: string | number): string {
   return Number(valor).toFixed(2);
 }
 
-// Representación impresa (A4) de un comprobante ya aceptado por SUNAT.
-// No depende de Prisma — recibe el mismo DTO que el módulo UBL, más el
-// hashDigest de la firma (para el QR).
+// Representación impresa (A4) de un comprobante electrónico SUNAT.
 export async function generarPdfComprobante(data: ComprobanteXmlInput, hashDigest: string): Promise<Buffer> {
   const qrPng = await QRCode.toBuffer(construirContenidoQr(data, hashDigest), {
     type: "png",
     width: 140,
     margin: 0,
   });
+
+  const desglose = desglosarItemsPorAfectacion(data.items);
+  const esNrus = data.emisor.regimenTributario === RegimenTributario.NRUS;
 
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({ size: "A4", margin: 40 });
@@ -45,7 +45,10 @@ export async function generarPdfComprobante(data: ComprobanteXmlInput, hashDiges
     const anchoCaja = 200;
     const xCaja = xIzq + anchoUtil - anchoCaja;
 
-    doc.fontSize(13).font("Helvetica-Bold").text(data.emisor.razonSocial, xIzq, 40, { width: anchoUtil - anchoCaja - 20 });
+    doc
+      .fontSize(13)
+      .font("Helvetica-Bold")
+      .text(data.emisor.razonSocial, xIzq, 40, { width: anchoUtil - anchoCaja - 20 });
     doc
       .fontSize(9)
       .font("Helvetica")
@@ -53,7 +56,13 @@ export async function generarPdfComprobante(data: ComprobanteXmlInput, hashDiges
       .text(`RUC: ${data.emisor.ruc}`, xIzq, doc.y + 2)
       .text(data.emisor.direccion, xIzq, doc.y + 2, { width: anchoUtil - anchoCaja - 20 });
 
-    doc.rect(xCaja, 40, anchoCaja, 70).stroke();
+    if (data.emisor.regimenTributario) {
+      doc
+        .fontSize(8)
+        .text(`Régimen: ${REGIMENES_TRIBUTARIOS[data.emisor.regimenTributario].nombreCorto}`, xIzq, doc.y + 2);
+    }
+
+    doc.rect(xCaja, 40, anchoCaja, 74).stroke();
     doc
       .fontSize(11)
       .font("Helvetica-Bold")
@@ -62,7 +71,7 @@ export async function generarPdfComprobante(data: ComprobanteXmlInput, hashDiges
       .text(`${data.serie}-${data.correlativo}`, xCaja, doc.y + 4, { width: anchoCaja, align: "center" });
 
     doc.moveDown(3);
-    let y = Math.max(doc.y, 130);
+    let y = Math.max(doc.y, 134);
 
     // --- Datos del cliente ---
     doc.fontSize(9).font("Helvetica-Bold").text("Cliente:", xIzq, y);
@@ -85,11 +94,17 @@ export async function generarPdfComprobante(data: ComprobanteXmlInput, hashDiges
       .font("Helvetica")
       .text(data.moneda, xIzq + anchoUtil - 80, y);
 
+    if (data.tipoComprobante === TipoComprobante.FACTURA || data.tipoComprobante === TipoComprobante.BOLETA) {
+      y += 14;
+      const formaPago = data.condicionPago === "Credito" ? "Crédito" : "Contado";
+      doc
+        .font("Helvetica-Bold")
+        .text("Forma de pago:", xIzq, y)
+        .font("Helvetica")
+        .text(formaPago, xIzq + 75, y);
+    }
+
     // --- Documento que afecta (solo Nota de Crédito/Débito) ---
-    // Bug real que esto corrige: el PDF de una nota no mostraba a qué
-    // comprobante afectaba ni el motivo, aunque el dato ya viajaba en el
-    // XML (cac:DiscrepancyResponse) — quien recibe el papel no tenía forma
-    // de saber qué se estaba anulando/ajustando sin abrir el XML.
     if (data.documentoReferencia) {
       y += 14;
       doc
@@ -108,7 +123,7 @@ export async function generarPdfComprobante(data: ComprobanteXmlInput, hashDiges
         .text(`Motivo: ${data.motivoDescripcion ?? data.motivoCodigo ?? ""}`, xIzq, y, { width: anchoUtil });
     }
 
-    y += 24;
+    y += 22;
 
     // --- Tabla de ítems ---
     const columnas = [
@@ -119,8 +134,7 @@ export async function generarPdfComprobante(data: ComprobanteXmlInput, hashDiges
       { titulo: "Importe", ancho: 70 },
     ];
 
-    const GUTTER = 6; // separación entre columnas — sin esto, una columna
-    // right-aligned queda pegada contra el borde izquierdo de la siguiente.
+    const GUTTER = 6;
 
     doc.font("Helvetica-Bold").fontSize(8);
     let x = xIzq;
@@ -136,8 +150,6 @@ export async function generarPdfComprobante(data: ComprobanteXmlInput, hashDiges
     doc.font("Helvetica").fontSize(8);
     for (const item of data.items) {
       x = xIzq;
-      // Importe = valorVenta (neto, sin IGV) — consistente con V. Unit., que
-      // también es neto. El IGV se muestra agregado en el bloque de totales.
       const valores = [
         item.cantidad,
         item.unidadMedida,
@@ -159,26 +171,72 @@ export async function generarPdfComprobante(data: ComprobanteXmlInput, hashDiges
     y += 10;
 
     // --- Totales ---
-    const anchoEtiqueta = 120;
-    const xTotales = xIzq + anchoUtil - anchoEtiqueta - 70;
+    const anchoEtiqueta = 140;
+    const xTotales = xIzq + anchoUtil - anchoEtiqueta - 75;
     const filaTotal = (etiqueta: string, valor: string) => {
       doc
         .font("Helvetica-Bold")
         .fontSize(9)
         .text(etiqueta, xTotales, y, { width: anchoEtiqueta, align: "right" })
         .font("Helvetica")
-        .text(valor, xTotales + anchoEtiqueta, y, { width: 70, align: "right" });
+        .text(valor, xTotales + anchoEtiqueta, y, { width: 75, align: "right" });
       y += 14;
     };
-    filaTotal("Op. Gravada:", `${data.moneda} ${formatearMonto(data.subtotal)}`);
-    filaTotal("IGV (18%):", `${data.moneda} ${formatearMonto(data.igv)}`);
-    filaTotal("Importe Total:", `${data.moneda} ${formatearMonto(data.total)}`);
+
+    if (esNrus) {
+      filaTotal("Subtotal:", `${data.moneda} ${formatearMonto(data.subtotal)}`);
+      if (desglose.opGratuitas > 0) {
+        filaTotal("Op. Gratuita (ref.):", `${data.moneda} ${formatearMonto(desglose.opGratuitas)}`);
+      }
+      filaTotal("Importe Total:", `${data.moneda} ${formatearMonto(data.total)}`);
+    } else {
+      if (desglose.opGravadas > 0 || (desglose.opExoneradas === 0 && desglose.opInafectas === 0 && desglose.opExportacion === 0 && desglose.opGratuitas === 0)) {
+        filaTotal("Op. Gravada:", `${data.moneda} ${formatearMonto(desglose.opGravadas)}`);
+      }
+      if (desglose.opExoneradas > 0) {
+        filaTotal("Op. Exonerada:", `${data.moneda} ${formatearMonto(desglose.opExoneradas)}`);
+      }
+      if (desglose.opInafectas > 0) {
+        filaTotal("Op. Inafecta:", `${data.moneda} ${formatearMonto(desglose.opInafectas)}`);
+      }
+      if (desglose.opExportacion > 0) {
+        filaTotal("Op. Exportación:", `${data.moneda} ${formatearMonto(desglose.opExportacion)}`);
+      }
+      if (desglose.opGratuitas > 0) {
+        filaTotal("Op. Gratuita (ref.):", `${data.moneda} ${formatearMonto(desglose.opGratuitas)}`);
+      }
+      filaTotal("IGV (18%):", `${data.moneda} ${formatearMonto(data.igv)}`);
+      filaTotal("Importe Total:", `${data.moneda} ${formatearMonto(data.total)}`);
+    }
 
     y += 10;
     doc
       .font("Helvetica")
       .fontSize(8)
       .text(`SON: ${montoEnLetras(Number(data.total), data.moneda)}`, xIzq, y, { width: anchoUtil });
+
+    if (esNrus) {
+      y = doc.y + 4;
+      doc
+        .font("Helvetica-Bold")
+        .fontSize(8)
+        .text("Operación sujeta al Nuevo RUS — Sin derecho a crédito fiscal.", xIzq, y, { width: anchoUtil });
+    }
+
+    if (data.condicionPago === "Credito" && data.cuotas && data.cuotas.length > 0) {
+      y = doc.y + 8;
+      doc.font("Helvetica-Bold").fontSize(8).text("Cronograma de cuotas (Crédito):", xIzq, y);
+      y = doc.y + 2;
+      doc.font("Helvetica").fontSize(8);
+      data.cuotas.forEach((cuota, i) => {
+        doc.text(
+          `Cuota ${i + 1}: ${data.moneda} ${formatearMonto(cuota.monto)} — Vence: ${cuota.fechaVencimiento}`,
+          xIzq + 10,
+          y,
+        );
+        y = doc.y + 2;
+      });
+    }
 
     // --- QR + pie de página ---
     const yQr = doc.page.height - doc.page.margins.bottom - 130;

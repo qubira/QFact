@@ -4,21 +4,25 @@ import { TipoComprobante } from "@/generated/prisma/client";
 import { autenticarApiRequest } from "@/server/auth/apiAuth";
 import { respuestaError } from "@/lib/api/respuestaError";
 import { prisma } from "@/server/db/client";
-import { crearComprobante } from "@/server/comprobantes/crearComprobante";
+import { crearComprobante, resolverSerieParaComprobante } from "@/server/comprobantes/crearComprobante";
 import { firmarComprobante } from "@/server/comprobantes/firmarComprobante";
 import { enviarComprobante } from "@/server/comprobantes/enviarComprobante";
+import { REGIMENES_TRIBUTARIOS } from "@/server/sunat/regimenes";
 
 const itemSchema = z.object({
   descripcion: z.string().min(1),
   unidadMedida: z.string().min(1).default("ZZ"),
   cantidad: z.number().positive(),
   valorUnitario: z.number().nonnegative(),
-  tipoAfectacionIgv: z.string().min(1).default("10"),
+  tipoAfectacionIgv: z.string().min(1).optional(),
   codigoProducto: z.string().optional(),
 });
 
-// Solo comprobantes de pago — Guía de Remisión no tiene API todavía (ver
-// gap analysis) y de todos modos no encaja en este body (sin monto/cliente).
+const cuotaSchema = z.object({
+  monto: z.string().min(1),
+  fechaVencimiento: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+});
+
 const TIPOS_COMPROBANTE_DE_PAGO = [
   TipoComprobante.FACTURA,
   TipoComprobante.BOLETA,
@@ -28,21 +32,21 @@ const TIPOS_COMPROBANTE_DE_PAGO = [
 
 const bodySchema = z.object({
   tipoComprobante: z.enum(TIPOS_COMPROBANTE_DE_PAGO),
+  serie: z.string().length(4).optional(),
   moneda: z.string().length(3).default("PEN"),
+  condicionPago: z.enum(["Contado", "Credito"]).default("Contado"),
+  cuotas: z.array(cuotaSchema).optional(),
   cliente: z.object({
     tipoDoc: z.string().min(1),
     numDoc: z.string().min(1),
     razonSocial: z.string().min(1),
   }),
   items: z.array(itemSchema).min(1),
-  // Requeridos si tipoComprobante es NOTA_CREDITO/NOTA_DEBITO — validado en
-  // server/comprobantes/crearComprobante.ts, no acá (una sola fuente de verdad).
   documentoReferenciaId: z.string().optional(),
   motivoNota: z.string().optional(),
 });
 
-// POST /api/v1/comprobantes — crea, firma y envía a SUNAT en una sola
-// llamada (equivalente a lo que hace el formulario del panel).
+// POST /api/v1/comprobantes — crea, firma y envía a SUNAT en una sola llamada.
 export async function POST(request: Request) {
   try {
     const emisor = await autenticarApiRequest(request);
@@ -54,12 +58,20 @@ export async function POST(request: Request) {
     }
     const data = parsed.data;
 
-    const serie = await prisma.serie.findFirst({
-      where: { emisorId: emisor.id, tipoComprobante: data.tipoComprobante, activo: true },
-    });
+    const serie = await resolverSerieParaComprobante(
+      emisor.id,
+      data.tipoComprobante,
+      data.documentoReferenciaId,
+      data.serie,
+    );
     if (!serie) {
-      return NextResponse.json({ error: `No hay una serie activa para ${data.tipoComprobante}` }, { status: 422 });
+      return NextResponse.json(
+        { error: `No hay una serie activa compatible para ${data.tipoComprobante}` },
+        { status: 422 },
+      );
     }
+
+    const afectacionDefecto = REGIMENES_TRIBUTARIOS[emisor.regimenTributario].afectacionIgvDefecto;
 
     const resultado = await crearComprobante({
       emisorId: emisor.id,
@@ -67,8 +79,13 @@ export async function POST(request: Request) {
       serie: serie.serie,
       fechaEmision: new Date(),
       moneda: data.moneda,
+      condicionPago: data.condicionPago,
+      cuotas: data.cuotas,
       cliente: data.cliente,
-      items: data.items,
+      items: data.items.map((item) => ({
+        ...item,
+        tipoAfectacionIgv: item.tipoAfectacionIgv ?? afectacionDefecto,
+      })),
       documentoReferenciaId: data.documentoReferenciaId,
       motivoNota: data.motivoNota,
     });
@@ -78,9 +95,6 @@ export async function POST(request: Request) {
       const enviado = await firmarYEnviar(comprobanteId);
       return NextResponse.json(serializar(enviado), { status: 201 });
     } catch (error) {
-      // El comprobante ya existe (correlativo consumido) aunque firmar/enviar
-      // haya fallado — se devuelve igual, con una advertencia, en vez de un
-      // 500 que esconde que el registro sí se creó.
       const actual = await prisma.comprobante.findUniqueOrThrow({ where: { id: comprobanteId } });
       return NextResponse.json(
         { ...serializar(actual), warning: error instanceof Error ? error.message : "Falló firmar/enviar" },
@@ -142,6 +156,7 @@ export async function GET(request: Request) {
         correlativo: c.correlativo,
         fechaEmision: c.fechaEmision,
         moneda: c.moneda,
+        condicionPago: c.condicionPago,
         total: c.total.toString(),
         estado: c.estado,
       })),

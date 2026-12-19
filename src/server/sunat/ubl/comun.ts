@@ -1,7 +1,7 @@
 import { TipoComprobante } from "@/generated/prisma/client";
 import { CODIGO_TIPO_DOCUMENTO } from "@/server/sunat/catalogs/catalogo01";
-import { esOperacionGravada } from "@/server/sunat/catalogs/tipoAfectacionIgv";
-import type { ComprobanteXmlInput } from "./types";
+import { esOperacionGratuita, obtenerTributoPorAfectacion } from "@/server/sunat/catalogs/tipoAfectacionIgv";
+import type { ComprobanteXmlInput, CuotaPago } from "./types";
 
 // Namespaces compartidos por Invoice / CreditNote / DebitNote. El namespace
 // por defecto (sin prefijo) lo agrega cada builder porque cambia según el
@@ -34,7 +34,7 @@ export function nombreArchivo(
 // Los importes con currencyID se formatean siempre a 2 decimales. Cantidad y
 // valor unitario se dejan tal cual llegan (ya vienen normalizados desde
 // Prisma.Decimal#toString(), sin ceros de más).
-export function formatearMonto(valor: string): string {
+export function formatearMonto(valor: string | number): string {
   return Number(valor).toFixed(2);
 }
 
@@ -95,18 +95,37 @@ export function partySupplier(emisor: ComprobanteXmlInput["emisor"]) {
 }
 
 // SUNAT exige indicar la forma de pago en Factura/Boleta (rechazo real en
-// Beta, error 3244: "Debe consignar la informacion del tipo de transaccion
-// del comprobante (FormaPago)"). Por ahora siempre "Contado" — el schema
-// todavía no modela crédito/cuotas (Comprobante no tiene ese campo); cuando
-// se necesite vender a crédito hay que agregar condicionPago al modelo y
-// generar aquí las cuotas (múltiples cac:PaymentTerms + fechas de vencimiento).
-export function paymentTermsContado() {
+// Beta, error 3244). Soporta "Contado" y "Credito" con cuotas (Cuota001, ...).
+export function paymentTerms(moneda: string, condicionPago?: "Contado" | "Credito", cuotas?: CuotaPago[]) {
+  if (condicionPago === "Credito" && cuotas && cuotas.length > 0) {
+    const montoTotalCredito = cuotas.reduce((acc, c) => acc + Number(c.monto), 0);
+    return {
+      "cac:PaymentTerms": [
+        {
+          "cbc:ID": "FormaPago",
+          "cbc:PaymentMeansID": "Credito",
+          "cbc:Amount": { "@currencyID": moneda, "#": formatearMonto(montoTotalCredito) },
+        },
+        ...cuotas.map((cuota, idx) => ({
+          "cbc:ID": "FormaPago",
+          "cbc:PaymentMeansID": `Cuota${String(idx + 1).padStart(3, "0")}`,
+          "cbc:Amount": { "@currencyID": moneda, "#": formatearMonto(cuota.monto) },
+          "cbc:PaymentDueDate": cuota.fechaVencimiento,
+        })),
+      ],
+    };
+  }
+
   return {
     "cac:PaymentTerms": {
       "cbc:ID": "FormaPago",
       "cbc:PaymentMeansID": "Contado",
     },
   };
+}
+
+export function paymentTermsContado() {
+  return paymentTerms("PEN", "Contado");
 }
 
 export function partyCustomer(cliente: ComprobanteXmlInput["cliente"]) {
@@ -130,48 +149,64 @@ export function partyCustomer(cliente: ComprobanteXmlInput["cliente"]) {
   };
 }
 
-const CODIGO_TAX_SCHEME_IGV = "1000";
-
 // SUNAT exige cbc:TaxExemptionReasonCode (código catálogo 07) en TODA
-// TaxCategory, gravada o no — no es exclusivo con Percent. Confirmado contra
-// un rechazo real en Beta (SOAP Fault 2371: "no contiene el tag
-// cbc:TaxExemptionReasonCode") antes de esta corrección.
+// TaxCategory, gravada o no — confirmado contra rechazo real en Beta (Fault 2371).
+// Además cada afectación lleva su código de tributo oficial del Catálogo 05:
+// 1000 IGV (VAT), 9997 EXO (VAT), 9998 INA (FRE), 9995 EXP (FRE), 9996 GRA (FRE).
 function taxCategoryIgv(codigoTipoAfectacion: string) {
-  const gravado = esOperacionGravada(codigoTipoAfectacion);
+  const tributo = obtenerTributoPorAfectacion(codigoTipoAfectacion);
   return {
     "cac:TaxCategory": {
-      ...(gravado ? { "cbc:Percent": "18" } : {}),
+      "cbc:Percent": String(tributo.porcentajeIgv),
       "cbc:TaxExemptionReasonCode": codigoTipoAfectacion,
       "cac:TaxScheme": {
-        "cbc:ID": CODIGO_TAX_SCHEME_IGV,
-        "cbc:Name": "IGV",
-        "cbc:TaxTypeCode": gravado ? "VAT" : "FRE",
+        "cbc:ID": tributo.codigoTributo,
+        "cbc:Name": tributo.nombreTributo,
+        "cbc:TaxTypeCode": tributo.codigoInternacional,
       },
     },
   };
 }
 
-// cac:TaxTotal a nivel de documento (suma de todos los ítems).
-//
-// NOTA: asume una sola categoría de afectación IGV para todo el comprobante
-// (usa el código del primer ítem como representativo). Un comprobante con
-// ítems de distinta afectación (ej. gravado + exonerado mezclados) necesita
-// un cac:TaxSubtotal por categoría — no soportado todavía, pendiente para
-// cuando probemos ese caso en Beta.
+// cac:TaxTotal a nivel de documento — soporta comprobantes con una sola
+// afectación o mixtos (ej. gravado + exonerado + inafecto + gratuito en el
+// mismo documento), emitiendo un cac:TaxSubtotal por categoría del Catálogo 05.
 export function taxTotalDocumento(
   moneda: string,
-  subtotal: string,
-  igv: string,
-  codigoTipoAfectacionRepresentativo: string,
+  igvDocumento: string,
+  items: ComprobanteXmlInput["items"],
 ) {
+  const grupos = new Map<
+    string,
+    {
+      codigoAfectacionRepresentativo: string;
+      baseImponible: number;
+      montoImpuesto: number;
+    }
+  >();
+
+  for (const item of items) {
+    const tributo = obtenerTributoPorAfectacion(item.tipoAfectacionIgv);
+    const actual = grupos.get(tributo.codigoTributo) ?? {
+      codigoAfectacionRepresentativo: item.tipoAfectacionIgv,
+      baseImponible: 0,
+      montoImpuesto: 0,
+    };
+    actual.baseImponible += Number(item.valorVenta);
+    actual.montoImpuesto += Number(item.igv);
+    grupos.set(tributo.codigoTributo, actual);
+  }
+
+  const subtotales = Array.from(grupos.values()).map((grupo) => ({
+    "cbc:TaxableAmount": { "@currencyID": moneda, "#": formatearMonto(grupo.baseImponible) },
+    "cbc:TaxAmount": { "@currencyID": moneda, "#": formatearMonto(grupo.montoImpuesto) },
+    ...taxCategoryIgv(grupo.codigoAfectacionRepresentativo),
+  }));
+
   return {
     "cac:TaxTotal": {
-      "cbc:TaxAmount": { "@currencyID": moneda, "#": formatearMonto(igv) },
-      "cac:TaxSubtotal": {
-        "cbc:TaxableAmount": { "@currencyID": moneda, "#": formatearMonto(subtotal) },
-        "cbc:TaxAmount": { "@currencyID": moneda, "#": formatearMonto(igv) },
-        ...taxCategoryIgv(codigoTipoAfectacionRepresentativo),
-      },
+      "cbc:TaxAmount": { "@currencyID": moneda, "#": formatearMonto(igvDocumento) },
+      "cac:TaxSubtotal": subtotales.length === 1 ? subtotales[0] : subtotales,
     },
   };
 }
@@ -186,6 +221,61 @@ export function taxTotalItem(moneda: string, item: ComprobanteXmlInput["items"][
         "cbc:TaxAmount": { "@currencyID": moneda, "#": formatearMonto(item.igv) },
         ...taxCategoryIgv(item.tipoAfectacionIgv),
       },
+    },
+  };
+}
+
+// Precio referencial para la línea:
+// - Onerosas: PriceTypeCode "01" (Precio unitario con IGV) y cac:Price = valorUnitario
+// - Gratuitas: PriceTypeCode "02" (Valor referencial unitario) y cac:Price = 0.00
+export function pricingLine(moneda: string, item: ComprobanteXmlInput["items"][number]) {
+  const gratuita = esOperacionGratuita(item.tipoAfectacionIgv);
+  return {
+    pricingReference: {
+      "cac:PricingReference": {
+        "cac:AlternativeConditionPrice": {
+          "cbc:PriceAmount": {
+            "@currencyID": moneda,
+            "#": formatearMonto(gratuita ? item.valorUnitario : item.precioUnitario),
+          },
+          "cbc:PriceTypeCode": gratuita ? "02" : "01",
+        },
+      },
+    },
+    price: {
+      "cac:Price": {
+        "cbc:PriceAmount": {
+          "@currencyID": moneda,
+          "#": formatearMonto(gratuita ? "0" : item.valorUnitario),
+        },
+      },
+    },
+  };
+}
+
+// Leyendas del documento (Catálogo 52): siempre 1000 (monto en letras) y si el
+// comprobante es 100% gratuito, agrega 1002 (transferencia gratuita).
+export function notasLeyendaDocumento(
+  montoEnLetrasTexto: string,
+  total: string,
+  items: ComprobanteXmlInput["items"],
+) {
+  const tieneGratuitas = items.some((i) => esOperacionGratuita(i.tipoAfectacionIgv));
+  const esTotalCero = Number(total) === 0;
+
+  if (tieneGratuitas && esTotalCero) {
+    return {
+      "cbc:Note": [
+        { "@languageLocaleID": "1000", "#": montoEnLetrasTexto },
+        { "@languageLocaleID": "1002", "#": "TRANSFERENCIA GRATUITA DE UN BIEN Y/O SERVICIO PRESTADO GRATUITAMENTE" },
+      ],
+    };
+  }
+
+  return {
+    "cbc:Note": {
+      "@languageLocaleID": "1000",
+      "#": montoEnLetrasTexto,
     },
   };
 }
@@ -217,9 +307,7 @@ export function discrepancyResponseYReferencia(data: ComprobanteXmlInput) {
 
 // Invoice y CreditNote usan cac:LegalMonetaryTotal, pero el XSD de
 // DebitNote-2 exige el mismo contenido bajo un nombre de elemento distinto
-// (cac:RequestedMonetaryTotal) — confirmado por un rechazo real en Beta
-// (cvc-particle: "found LegalMonetaryTotal, but next item should be
-// RequestedMonetaryTotal").
+// (cac:RequestedMonetaryTotal) — confirmado por un rechazo real en Beta.
 export function legalMonetaryTotal(
   moneda: string,
   subtotal: string,

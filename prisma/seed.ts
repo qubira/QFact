@@ -5,14 +5,14 @@
 
 import "dotenv/config";
 import { prisma } from "@/server/db/client";
-import { TipoComprobante } from "@/generated/prisma/client";
+import { RegimenTributario, TipoComprobante } from "@/generated/prisma/client";
 import {
   crearTenant,
   crearEmisor,
   registrarCredencialSol,
-  crearSerie,
   inicializarHomologaciones,
 } from "@/server/tenants/emisores";
+import { seriesPorDefectoParaRegimen } from "@/server/sunat/regimenes";
 import { hashPassword } from "@/lib/auth/password";
 import { env } from "@/lib/env";
 
@@ -31,31 +31,34 @@ const PLANES = [
   { nombre: "Max", comprobantesIncluidosMes: 500, precio: "199.00", precioExcedente: "0" },
 ] as const;
 
-const SERIES_POR_TIPO: Record<TipoComprobante, string> = {
-  [TipoComprobante.FACTURA]: "F001",
-  [TipoComprobante.BOLETA]: "B001",
-  [TipoComprobante.NOTA_CREDITO]: "FC01",
-  [TipoComprobante.NOTA_DEBITO]: "FD01",
-  [TipoComprobante.GUIA_REMISION_REMITENTE]: "T001",
-};
+async function asegurarSeries(emisorId: string, regimen: RegimenTributario) {
+  for (const { tipoComprobante, serie } of seriesPorDefectoParaRegimen(regimen)) {
+    await prisma.serie.upsert({
+      where: { emisorId_tipoComprobante_serie: { emisorId, tipoComprobante, serie } },
+      create: { emisorId, tipoComprobante, serie },
+      update: {},
+    });
+  }
+}
 
 async function sembrarTenantYEmisor(): Promise<{ tenantId: string; emisorId: string }> {
   const existente = await prisma.emisor.findUnique({ where: { ruc: RUC_PRUEBA } });
   if (existente) {
-    console.log(`Emisor de prueba RUC ${RUC_PRUEBA} ya existe (id=${existente.id}), no se vuelve a sembrar.`);
+    await asegurarSeries(existente.id, existente.regimenTributario);
+    console.log(`Emisor de prueba RUC ${RUC_PRUEBA} ya existe (id=${existente.id}), series verificadas.`);
     return { tenantId: existente.tenantId, emisorId: existente.id };
   }
 
   const tenant = await crearTenant({
-    nombreComercial: "QUBIRA S.A.C. (interno — homologación)",
+    nombreComercial: "QUBIRA (RUC 10 — homologación)",
     emailContacto: USUARIO_PRUEBA_EMAIL,
   });
 
   const emisor = await crearEmisor({
     tenantId: tenant.id,
     ruc: RUC_PRUEBA,
-    razonSocial: "QUBIRA S.A.C.",
-    // TODO: reemplazar por el domicilio fiscal real antes de homologar.
+    razonSocial: "QUBIRA — PERSONA NATURAL CON NEGOCIO",
+    regimenTributario: RegimenTributario.RMT,
     ubigeo: "150101",
     direccion: "Av. Ejemplo 123, Lima",
     ambienteSunat: "BETA",
@@ -63,13 +66,11 @@ async function sembrarTenantYEmisor(): Promise<{ tenantId: string; emisorId: str
 
   await registrarCredencialSol(emisor.id, env.sunat.betaUsuarioSol, env.sunat.betaClaveSol);
 
-  for (const [tipoComprobante, serie] of Object.entries(SERIES_POR_TIPO) as [TipoComprobante, string][]) {
-    await crearSerie(emisor.id, tipoComprobante, serie);
-  }
+  await asegurarSeries(emisor.id, emisor.regimenTributario);
 
   await inicializarHomologaciones(emisor.id, Object.values(TipoComprobante));
 
-  console.log(`Emisor de prueba creado: tenant=${tenant.id}, emisor=${emisor.id} (RUC ${RUC_PRUEBA}, ambiente BETA).`);
+  console.log(`Emisor de prueba creado: tenant=${tenant.id}, emisor=${emisor.id} (RUC ${RUC_PRUEBA}, ambiente BETA, régimen RMT).`);
   return { tenantId: tenant.id, emisorId: emisor.id };
 }
 

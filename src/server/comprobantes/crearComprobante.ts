@@ -1,9 +1,21 @@
 import { z } from "zod";
 import { prisma } from "@/server/db/client";
 import { EstadoComprobante, Prisma, TipoComprobante } from "@/generated/prisma/client";
-import { SerieNoEncontradaError, DocumentoReferenciaInvalidoError, TenantSuspendidoError } from "@/server/errors";
+import {
+  AfectacionIgvNoPermitidaEnRegimenError,
+  ClienteInvalidoParaComprobanteError,
+  ComprobanteNoPermitidoPorRegimenError,
+  DocumentoReferenciaInvalidoError,
+  SerieNoEncontradaError,
+  TenantSuspendidoError,
+} from "@/server/errors";
 import { registrarEmisionEnConteoMensual } from "@/server/billing/conteoMensual";
 import { registrarUsoMensualTenant } from "@/server/billing/tenantUsoMensual";
+import {
+  esAfectacionPermitidaEnRegimen,
+  esComprobantePermitidoEnRegimen,
+} from "@/server/sunat/regimenes";
+import { TOPE_BOLETA_SIN_DOCUMENTO } from "@/server/sunat/catalogs/catalogo06";
 import { calcularTotales } from "./calculos";
 
 const itemSchema = z.object({
@@ -15,13 +27,14 @@ const itemSchema = z.object({
   tipoAfectacionIgv: z.string().min(1),
 });
 
+const cuotaSchema = z.object({
+  monto: z.string().refine((v) => Number(v) > 0, "El monto de cada cuota debe ser mayor a 0"),
+  fechaVencimiento: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "La fecha de vencimiento debe ser YYYY-MM-DD"),
+});
+
 // Explícito en vez de z.nativeEnum(TipoComprobante): este módulo solo crea
 // comprobantes de pago (con subtotal/igv/total/cliente). GUIA_REMISION_REMITENTE
-// no tiene monto ni "cliente" — se crea por server/guiasRemision/crearGuiaRemision.ts,
-// que es quien conoce su propio esquema. Sin este límite, TipoComprobante.nativeEnum
-// aceptaría GUIA_REMISION_REMITENTE acá igual, reservando un correlativo para un
-// registro que después fallaría al armar el XML (mismo tipo de bug que ya se
-// corrigió una vez para Nota de Crédito/Débito sin referencia).
+// se crea por server/guiasRemision/crearGuiaRemision.ts.
 const TIPOS_COMPROBANTE_DE_PAGO = [
   TipoComprobante.FACTURA,
   TipoComprobante.BOLETA,
@@ -42,20 +55,16 @@ export const crearComprobanteSchema = z
       razonSocial: z.string().min(1),
     }),
     items: z.array(itemSchema).min(1),
+    condicionPago: z.enum(["Contado", "Credito"]).default("Contado"),
+    cuotas: z.array(cuotaSchema).optional(),
     // Notas de crédito/débito: comprobante que están afectando y motivo (catálogo 09/10).
     documentoReferenciaId: z.string().optional(),
     motivoNota: z.string().optional(),
   })
-  // Bug real que esto previene: sin este refine, POST /api/v1/comprobantes
-  // podía crear una Nota de Crédito/Débito sin referencia — el comprobante
-  // se creaba igual (BORRADOR, correlativo ya consumido) y recién fallaba
-  // más tarde al generar el XML (discrepancyResponseYReferencia exige estos
-  // campos), dejando el comprobante atascado en BORRADOR para siempre: no
-  // hay botón de "reintentar firmar" en ningún lado, solo "reintentar
-  // enviar" para FIRMADO. Ahora se rechaza antes de reservar el correlativo.
   .refine(
     (data) => {
-      const esNota = data.tipoComprobante === TipoComprobante.NOTA_CREDITO || data.tipoComprobante === TipoComprobante.NOTA_DEBITO;
+      const esNota =
+        data.tipoComprobante === TipoComprobante.NOTA_CREDITO || data.tipoComprobante === TipoComprobante.NOTA_DEBITO;
       return !esNota || (!!data.documentoReferenciaId && !!data.motivoNota);
     },
     {
@@ -63,11 +72,6 @@ export const crearComprobanteSchema = z
       path: ["documentoReferenciaId"],
     },
   )
-  // Catálogo 06: RUC (6) son siempre 11 dígitos, DNI (1) siempre 8. Los
-  // demás tipos (carnet de extranjería, pasaporte, etc.) tienen formato
-  // variable y no se validan acá — SUNAT los valida igual, pero atajar
-  // estos dos casos comunes evita gastar un correlativo y un viaje a SUNAT
-  // por un typo obvio (ej. RUC de 10 dígitos).
   .refine(
     (data) => {
       if (data.cliente.tipoDoc === "6") return /^\d{11}$/.test(data.cliente.numDoc);
@@ -78,6 +82,18 @@ export const crearComprobanteSchema = z
       message: "El número de documento no coincide con el formato esperado (RUC: 11 dígitos, DNI: 8 dígitos)",
       path: ["cliente", "numDoc"],
     },
+  )
+  .refine(
+    (data) => {
+      if (data.condicionPago === "Credito") {
+        return Array.isArray(data.cuotas) && data.cuotas.length > 0;
+      }
+      return true;
+    },
+    {
+      message: "Para forma de pago a Crédito debes ingresar al menos una cuota con monto y fecha de vencimiento",
+      path: ["cuotas"],
+    },
   );
 
 export type CrearComprobanteInput = z.input<typeof crearComprobanteSchema>;
@@ -87,10 +103,85 @@ export interface CrearComprobanteResultado {
   alertaLimiteMensual: boolean;
 }
 
+// Resuelve la serie activa apropiada: para Notas de Crédito/Débito asegura que
+// el prefijo (F o B) coincida con el del documento referenciado, como exige SUNAT.
+export async function resolverSerieParaComprobante(
+  emisorId: string,
+  tipoComprobante: CrearComprobanteInput["tipoComprobante"],
+  documentoReferenciaId?: string,
+  serieSolicitada?: string,
+) {
+  if (serieSolicitada) {
+    return prisma.serie.findFirst({
+      where: { emisorId, tipoComprobante, serie: serieSolicitada.toUpperCase(), activo: true },
+    });
+  }
+
+  if (
+    (tipoComprobante === TipoComprobante.NOTA_CREDITO || tipoComprobante === TipoComprobante.NOTA_DEBITO) &&
+    documentoReferenciaId
+  ) {
+    const referenciado = await prisma.comprobante.findUnique({
+      where: { id: documentoReferenciaId },
+      select: { serie: true },
+    });
+    const prefijo = referenciado?.serie?.charAt(0).toUpperCase();
+    if (prefijo === "F" || prefijo === "B") {
+      return prisma.serie.findFirst({
+        where: {
+          emisorId,
+          tipoComprobante,
+          activo: true,
+          serie: { startsWith: prefijo },
+        },
+        orderBy: { serie: "asc" },
+      });
+    }
+  }
+
+  return prisma.serie.findFirst({
+    where: { emisorId, tipoComprobante, activo: true },
+    orderBy: { serie: "asc" },
+  });
+}
+
 async function crearComprobanteEnTransaccion(
   tx: Prisma.TransactionClient,
   data: z.output<typeof crearComprobanteSchema>,
 ) {
+  // Gate de facturación interna y régimen tributario (NRUS / RER / RMT / RG)
+  const emisor = await tx.emisor.findUniqueOrThrow({
+    where: { id: data.emisorId },
+    select: {
+      tenantId: true,
+      regimenTributario: true,
+      tenant: { select: { estado: true } },
+    },
+  });
+  if (emisor.tenant.estado !== "ACTIVO") {
+    throw new TenantSuspendidoError(emisor.tenantId);
+  }
+
+  // Gate de régimen tributario SUNAT: ej. NRUS no puede emitir Facturas.
+  if (!esComprobantePermitidoEnRegimen(emisor.regimenTributario, data.tipoComprobante)) {
+    throw new ComprobanteNoPermitidoPorRegimenError(emisor.regimenTributario, data.tipoComprobante);
+  }
+
+  // Gate de afectación IGV según régimen: ej. NRUS no discrimina IGV gravado.
+  for (const item of data.items) {
+    if (!esAfectacionPermitidaEnRegimen(emisor.regimenTributario, item.tipoAfectacionIgv)) {
+      throw new AfectacionIgvNoPermitidaEnRegimenError(emisor.regimenTributario, item.tipoAfectacionIgv);
+    }
+  }
+
+  // Regla SUNAT de documento del cliente:
+  // - Factura exige RUC (código 6, 11 dígitos).
+  if (data.tipoComprobante === TipoComprobante.FACTURA && data.cliente.tipoDoc !== "6") {
+    throw new ClienteInvalidoParaComprobanteError(
+      "Para emitir una Factura el cliente debe identificarse con RUC (11 dígitos).",
+    );
+  }
+
   const serie = await tx.serie.findUnique({
     where: {
       emisorId_tipoComprobante_serie: {
@@ -105,43 +196,51 @@ async function crearComprobanteEnTransaccion(
     throw new SerieNoEncontradaError(data.emisorId, data.tipoComprobante, data.serie);
   }
 
-  // Gate de facturación interna: un tenant SUSPENDIDO (impago) no puede
-  // seguir emitiendo comprobantes nuevos. Se revisa antes de tocar cualquier
-  // contador o correlativo — mismo criterio que el resto de los gates de esta
-  // transacción.
-  const emisor = await tx.emisor.findUniqueOrThrow({
-    where: { id: data.emisorId },
-    select: { tenantId: true, tenant: { select: { estado: true } } },
-  });
-  if (emisor.tenant.estado !== "ACTIVO") {
-    throw new TenantSuspendidoError(emisor.tenantId);
-  }
-
   // Para Notas de Crédito/Débito: el documento referenciado debe existir, ser
-  // del mismo emisor, y estar ACEPTADO — antes de reservar nada. El refine
-  // del schema ya garantiza que documentoReferenciaId viene presente para
-  // estos dos tipos.
+  // del mismo emisor, estar ACEPTADO/OBSERVADO y su serie (F/B) debe coincidir
+  // con el prefijo de serie de la nota (exigencia estricta de SUNAT).
   if (data.documentoReferenciaId) {
     const referenciado = await tx.comprobante.findUnique({ where: { id: data.documentoReferenciaId } });
-    if (!referenciado || referenciado.emisorId !== data.emisorId || referenciado.estado !== EstadoComprobante.ACEPTADO) {
+    if (
+      !referenciado ||
+      referenciado.emisorId !== data.emisorId ||
+      (referenciado.estado !== EstadoComprobante.ACEPTADO && referenciado.estado !== EstadoComprobante.OBSERVADO)
+    ) {
       throw new DocumentoReferenciaInvalidoError(data.documentoReferenciaId);
+    }
+
+    const prefijoRef = referenciado.serie.charAt(0).toUpperCase();
+    const prefijoNota = data.serie.charAt(0).toUpperCase();
+    if ((prefijoRef === "F" || prefijoRef === "B") && prefijoRef !== prefijoNota) {
+      throw new ClienteInvalidoParaComprobanteError(
+        `La serie de la nota (${data.serie}) debe empezar con "${prefijoRef}" porque afecta al comprobante ${referenciado.serie}-${referenciado.correlativo}.`,
+      );
     }
   }
 
-  // Gate del límite 500/mes antes de reservar correlativo — si ya se superó,
-  // no tiene sentido consumir un número de serie.
+  const totales = calcularTotales(data.items.map((item, index) => ({ ...item, numeroItem: index + 1 })));
+
+  // Regla SUNAT para Boletas: si el importe total es >= S/ 700, se exige documento de identidad.
+  if (
+    data.tipoComprobante === TipoComprobante.BOLETA &&
+    data.cliente.tipoDoc === "-" &&
+    totales.total.toNumber() >= TOPE_BOLETA_SIN_DOCUMENTO
+  ) {
+    throw new ClienteInvalidoParaComprobanteError(
+      `Las Boletas por S/ ${TOPE_BOLETA_SIN_DOCUMENTO}.00 o más requieren identificar al cliente con DNI, Carnet de Extranjería, Pasaporte o RUC.`,
+    );
+  }
+
+  // Gate del límite 500/mes antes de reservar correlativo.
   const conteo = await registrarEmisionEnConteoMensual(tx, data.emisorId, data.fechaEmision);
 
-  // Uso agregado del tenant (billing interno) — mismo criterio de "contar
-  // antes de reservar correlativo" que el límite SEE-SFS de arriba.
+  // Uso agregado del tenant (billing interno).
   await registrarUsoMensualTenant(tx, emisor.tenantId, data.fechaEmision);
 
   const serieActualizada = await tx.serie.update({
     where: { id: serie.id },
     data: { correlativoActual: { increment: 1 } },
   });
-
-  const totales = calcularTotales(data.items.map((item, index) => ({ ...item, numeroItem: index + 1 })));
 
   const comprobante = await tx.comprobante.create({
     data: {
@@ -158,6 +257,8 @@ async function crearComprobanteEnTransaccion(
       subtotal: totales.subtotal,
       igv: totales.igv,
       total: totales.total,
+      condicionPago: data.condicionPago,
+      cuotas: data.condicionPago === "Credito" && data.cuotas ? data.cuotas : Prisma.JsonNull,
       estado: EstadoComprobante.BORRADOR,
       documentoReferenciaId: data.documentoReferenciaId,
       motivoNota: data.motivoNota,
@@ -165,7 +266,12 @@ async function crearComprobanteEnTransaccion(
       eventos: {
         create: {
           estadoNuevo: EstadoComprobante.BORRADOR,
-          detalle: { origen: "creacion", conteoMensualEmisor: conteo.cantidadEmitida },
+          detalle: {
+            origen: "creacion",
+            regimenTributario: emisor.regimenTributario,
+            condicionPago: data.condicionPago,
+            conteoMensualEmisor: conteo.cantidadEmitida,
+          },
         },
       },
     },
@@ -175,9 +281,6 @@ async function crearComprobanteEnTransaccion(
   return { comprobante, alertaLimiteMensual: conteo.alerta };
 }
 
-// Caso de uso: crea un comprobante en estado BORRADOR con su correlativo ya
-// reservado. Todo ocurre en una sola transacción — si el límite mensual se
-// superó o la serie no existe, no se reserva ningún correlativo.
 export async function crearComprobante(input: CrearComprobanteInput): Promise<CrearComprobanteResultado> {
   const data = crearComprobanteSchema.parse(input);
   return prisma.$transaction((tx) => crearComprobanteEnTransaccion(tx, data));

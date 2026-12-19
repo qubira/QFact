@@ -1,20 +1,26 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import Link from "next/link";
+import { RegimenTributario } from "@/generated/prisma/enums";
+import { LISTA_REGIMENES } from "@/server/sunat/regimenes";
 import { altaClienteAction, type AltaClienteState } from "./actions";
 
 const initialState: AltaClienteState = {};
 
 export function AltaClienteForm() {
+  const [ruc, setRuc] = useState("");
+  const [regimen, setRegimen] = useState<RegimenTributario>(RegimenTributario.RMT);
   const [state, formAction, pending] = useActionState(altaClienteAction, initialState);
+
+  const esRuc10 = ruc.startsWith("10");
 
   if (state.resultado) {
     return (
       <div className="max-w-lg space-y-4">
         <div className="rounded-md border border-green-300 bg-green-50 p-4 text-sm text-green-900">
           <p className="font-medium">Cliente creado.</p>
-          <p>Tenant, emisor, series y homologación (PENDIENTE) quedaron listos.</p>
+          <p>Tenant, emisor, series acordes al régimen y homologación (PENDIENTE) quedaron listos.</p>
         </div>
         <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm">
           <p className="font-medium text-amber-900">
@@ -59,19 +65,59 @@ export function AltaClienteForm() {
       </fieldset>
 
       <fieldset className="space-y-3 rounded-lg border border-gray-200 p-4">
-        <legend className="px-1 text-sm font-medium text-gray-700">Emisor (RUC)</legend>
+        <legend className="px-1 text-sm font-medium text-gray-700">Emisor (RUC 10 / RUC 20)</legend>
         <div>
           <label className="block text-xs text-gray-500">RUC (11 dígitos)</label>
           <input
             name="ruc"
+            value={ruc}
+            onChange={(e) => setRuc(e.target.value)}
             required
             maxLength={11}
             pattern="\d{11}"
+            placeholder="Ej. 10XXXXXXXXX"
             className="mt-1 w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm text-gray-900"
           />
+          {ruc.length >= 2 && (
+            <p className="mt-1 text-xs text-gray-500">
+              {esRuc10
+                ? "Detectado: RUC 10 (Persona Natural con Negocio — aplica a NRUS, RER, RMT y RG)."
+                : ruc.startsWith("20")
+                  ? "Detectado: RUC 20 (Persona Jurídica — aplica a RER, RMT y RG)."
+                  : "Verifica el prefijo del RUC (10 o 20)."}
+            </p>
+          )}
         </div>
         <div>
-          <label className="block text-xs text-gray-500">Razón social</label>
+          <label className="block text-xs text-gray-500">Régimen tributario SUNAT</label>
+          <select
+            name="regimenTributario"
+            value={regimen}
+            onChange={(e) => setRegimen(e.target.value as RegimenTributario)}
+            className="mt-1 w-full rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900"
+          >
+            {LISTA_REGIMENES.map((r) => (
+              <option key={r.codigo} value={r.codigo}>
+                {r.nombre}
+              </option>
+            ))}
+          </select>
+        </div>
+        {regimen === RegimenTributario.NRUS && (
+          <div>
+            <label className="block text-xs text-gray-500">Categoría NRUS</label>
+            <select
+              name="categoriaNrus"
+              defaultValue="1"
+              className="mt-1 w-full rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900"
+            >
+              <option value="1">Categoría 1 — Hasta S/ 5,000/mes (Cuota S/ 20)</option>
+              <option value="2">Categoría 2 — Hasta S/ 8,000/mes (Cuota S/ 50)</option>
+            </select>
+          </div>
+        )}
+        <div>
+          <label className="block text-xs text-gray-500">Razón social / Apellidos y Nombres</label>
           <input
             name="razonSocial"
             required

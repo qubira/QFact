@@ -4,8 +4,14 @@ import { construirXmlInvoice } from "./invoice";
 import { construirXmlCreditNote } from "./creditNote";
 import { construirXmlDebitNote } from "./debitNote";
 
-export type { ComprobanteXmlInput } from "./types";
+export type { ComprobanteXmlInput, CuotaPago } from "./types";
 export { nombreArchivo } from "./comun";
+export {
+  construirIdentificadorBaja,
+  construirXmlComunicacionBaja,
+  nombreArchivoComunicacionBaja,
+  type ComunicacionBajaXmlInput,
+} from "./voidedDocuments";
 
 // Punto de entrada del módulo UBL: valida el input y despacha al builder
 // correcto según el tipo de comprobante.

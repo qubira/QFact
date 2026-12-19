@@ -36,3 +36,39 @@ export class LimiteMensualSuperadoError extends DominioError {
     this.name = "LimiteMensualSuperadoError";
   }
 }
+
+export class ComprobanteNoPermitidoPorRegimenError extends DominioError {
+  constructor(regimen: string, tipoComprobante: string) {
+    super(
+      `El régimen tributario ${regimen} no permite emitir ${tipoComprobante}. ` +
+        (regimen === "NRUS"
+          ? "En el Nuevo RUS solo se pueden emitir Boletas de Venta, Notas asociadas a Boletas y Guías de Remisión."
+          : "Revisa la configuración del régimen tributario del emisor."),
+    );
+    this.name = "ComprobanteNoPermitidoPorRegimenError";
+  }
+}
+
+export class AfectacionIgvNoPermitidaEnRegimenError extends DominioError {
+  constructor(regimen: string, codigoAfectacion: string) {
+    super(
+      `La afectación IGV "${codigoAfectacion}" no está permitida en el régimen ${regimen}. ` +
+        `En Nuevo RUS usa Exonerado (20) o Inafecto (30) ya que no discrimina IGV.`,
+    );
+    this.name = "AfectacionIgvNoPermitidaEnRegimenError";
+  }
+}
+
+export class ClienteInvalidoParaComprobanteError extends DominioError {
+  constructor(mensaje: string) {
+    super(mensaje);
+    this.name = "ClienteInvalidoParaComprobanteError";
+  }
+}
+
+export class ComunicacionBajaInvalidaError extends DominioError {
+  constructor(mensaje: string) {
+    super(mensaje);
+    this.name = "ComunicacionBajaInvalidaError";
+  }
+}

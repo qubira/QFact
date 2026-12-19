@@ -36,6 +36,16 @@ enum EstadoEmisor {
   INACTIVO
 }
 
+// Los 4 regímenes tributarios SUNAT disponibles para RUC 10 (Persona Natural
+// con Negocio): Nuevo RUS, Régimen Especial de Renta, Régimen MYPE Tributario
+// y Régimen General.
+enum RegimenTributario {
+  NRUS // Nuevo Régimen Único Simplificado (solo RUC 10, solo Boletas, sin IGV discriminado)
+  RER  // Régimen Especial de Renta (1.5% IR definitivo + 18% IGV, tope S/ 525,000/año)
+  RMT  // Régimen MYPE Tributario (1% hasta 300 UIT / 1.5% + 18% IGV, tope 1,700 UIT/año)
+  RG   // Régimen General (1.5% o coeficiente + 18% IGV, sin tope)
+}
+
 enum TipoComprobante {
   FACTURA
   BOLETA
@@ -108,28 +118,35 @@ model User {
 // ---------------------------------------------------------------------------
 
 model Emisor {
-  id              String        @id @default(cuid())
-  tenantId        String
-  tenant          Tenant        @relation(fields: [tenantId], references: [id])
-  ruc             String        @unique
-  razonSocial     String
-  nombreComercial String?
-  ubigeo          String
-  direccion       String
-  ambienteSunat   AmbienteSunat @default(BETA)
-  estado          EstadoEmisor  @default(ACTIVO)
-  createdAt       DateTime      @default(now())
-  updatedAt       DateTime      @updatedAt
+  id                String            @id @default(cuid())
+  tenantId          String
+  tenant            Tenant            @relation(fields: [tenantId], references: [id])
+  ruc               String            @unique
+  razonSocial       String
+  nombreComercial   String?
+  ubigeo            String
+  direccion         String
+  regimenTributario RegimenTributario @default(RMT)
+  // Solo NRUS: categoría declarada (1: hasta S/ 5,000 -> S/ 20; 2: hasta S/ 8,000 -> S/ 50).
+  categoriaNrus     Int?
+  // Opcional para RMT (> 300 UIT) / RG: coeficiente propio de pago a cuenta IR (ej. 0.0185).
+  // Si es null se usa la tasa legal por defecto (1% o 1.5%).
+  coeficienteRenta  Decimal?          @db.Decimal(6, 4)
+  ambienteSunat     AmbienteSunat     @default(BETA)
+  estado            EstadoEmisor      @default(ACTIVO)
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
 
-  credencialSol    EmisorCredencialSol?
-  certificados     EmisorCertificado[]
-  homologaciones   EmisorHomologacion[]
-  series           Serie[]
-  comprobantes     Comprobante[]
-  guiasRemision    GuiaRemision[]
-  conteosMensuales ConteoMensualEmisor[]
-  apiKeys          ApiKey[]
-  eventos          EmisorEvento[]
+  credencialSol      EmisorCredencialSol?
+  certificados       EmisorCertificado[]
+  homologaciones     EmisorHomologacion[]
+  series             Serie[]
+  comprobantes       Comprobante[]
+  comunicacionesBaja ComunicacionBaja[]
+  guiasRemision      GuiaRemision[]
+  conteosMensuales   ConteoMensualEmisor[]
+  apiKeys            ApiKey[]
+  eventos            EmisorEvento[]
 
   @@map("emisores")
 }
@@ -264,6 +281,11 @@ model Comprobante {
   igv      Decimal @db.Decimal(12, 2)
   total    Decimal @db.Decimal(12, 2)
 
+  // Forma de pago exigida por SUNAT (UBL cac:PaymentTerms): "Contado" o "Credito".
+  // Si es "Credito", cuotas guarda [{ monto: "100.00", fechaVencimiento: "2026-09-30" }].
+  condicionPago String @default("Contado")
+  cuotas        Json?
+
   estado EstadoComprobante @default(BORRADOR)
 
   xmlFirmado         String? // o Bytes si se prefiere comprimido
@@ -283,9 +305,10 @@ model Comprobante {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  items         ComprobanteItem[]
-  eventos       ComprobanteEvento[]
-  guiasRemision GuiaRemision[]
+  items              ComprobanteItem[]
+  eventos            ComprobanteEvento[]
+  guiasRemision      GuiaRemision[]
+  comunicacionesBaja ComunicacionBaja[]
 
   @@unique([emisorId, tipoComprobante, serie, correlativo])
   @@index([emisorId, fechaEmision])
@@ -323,6 +346,36 @@ model ComprobanteEvento {
 
   @@index([comprobanteId])
   @@map("comprobante_eventos")
+}
+
+// ---------------------------------------------------------------------------
+// Comunicación de Baja (RA-YYYYMMDD-N) — anulación ante SUNAT de Facturas y
+// sus Notas de Crédito/Débito mediante billService#sendSummary + getStatus.
+// ---------------------------------------------------------------------------
+
+model ComunicacionBaja {
+  id                 String            @id @default(cuid())
+  emisorId           String
+  emisor             Emisor            @relation(fields: [emisorId], references: [id])
+  comprobanteId      String
+  comprobante        Comprobante       @relation(fields: [comprobanteId], references: [id])
+  identificador      String // ej. RA-20261219-1
+  correlativoDia     Int
+  fechaGeneracion    DateTime // fecha de emisión del comprobante dado de baja
+  fechaComunicacion  DateTime // fecha en que se envía la comunicación de baja
+  motivo             String
+  estado             EstadoComprobante @default(BORRADOR)
+  xmlFirmado         String?
+  ticket             String?
+  cdrXml             Bytes?
+  cdrCodigoRespuesta String?
+  cdrDescripcion     String?
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  @@unique([emisorId, identificador])
+  @@index([comprobanteId])
+  @@map("comunicaciones_baja")
 }
 
 // ---------------------------------------------------------------------------

@@ -33,7 +33,7 @@ export async function listarComprobantesReferenciables(emisorId: string) {
   return prisma.comprobante.findMany({
     where: {
       emisorId,
-      estado: EstadoComprobante.ACEPTADO,
+      estado: { in: [EstadoComprobante.ACEPTADO, EstadoComprobante.OBSERVADO] },
       tipoComprobante: { in: [TipoComprobante.FACTURA, TipoComprobante.BOLETA] },
     },
     orderBy: { createdAt: "desc" },
@@ -42,6 +42,8 @@ export async function listarComprobantesReferenciables(emisorId: string) {
       id: true,
       serie: true,
       correlativo: true,
+      clienteTipoDoc: true,
+      clienteNumDoc: true,
       clienteRazonSocial: true,
       total: true,
       moneda: true,

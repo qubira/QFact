@@ -9,25 +9,23 @@ import {
   formatearMonto,
   idDocumento,
   legalMonetaryTotal,
+  notasLeyendaDocumento,
   partyCustomer,
   partySupplier,
-  paymentTermsContado,
+  paymentTerms,
+  pricingLine,
   taxTotalDocumento,
   taxTotalItem,
 } from "./comun";
 import { montoEnLetras } from "./montoEnLetras";
 
 function invoiceLine(moneda: string, item: ComprobanteXmlInput["items"][number]) {
+  const { pricingReference, price } = pricingLine(moneda, item);
   return {
     "cbc:ID": item.numeroItem,
     "cbc:InvoicedQuantity": { "@unitCode": item.unidadMedida, "#": item.cantidad },
     "cbc:LineExtensionAmount": { "@currencyID": moneda, "#": formatearMonto(item.valorVenta) },
-    "cac:PricingReference": {
-      "cac:AlternativeConditionPrice": {
-        "cbc:PriceAmount": { "@currencyID": moneda, "#": formatearMonto(item.precioUnitario) },
-        "cbc:PriceTypeCode": "01",
-      },
-    },
+    ...pricingReference,
     ...taxTotalItem(moneda, item),
     "cac:Item": {
       ...(item.codigoProducto
@@ -37,9 +35,7 @@ function invoiceLine(moneda: string, item: ComprobanteXmlInput["items"][number])
         : {}),
       "cbc:Description": item.descripcion,
     },
-    "cac:Price": {
-      "cbc:PriceAmount": { "@currencyID": moneda, "#": formatearMonto(item.valorUnitario) },
-    },
+    ...price,
   };
 }
 
@@ -65,16 +61,13 @@ export function construirXmlInvoice(data: ComprobanteXmlInput): string {
         "@listURI": "urn:pe:gob:sunat:cpe:see:gem:catalogos:catalogo01",
         "#": tipoDocumentoCodigo,
       },
-      "cbc:Note": {
-        "@languageLocaleID": "1000",
-        "#": montoEnLetras(Number(data.total), data.moneda),
-      },
+      ...notasLeyendaDocumento(montoEnLetras(Number(data.total), data.moneda), data.total, data.items),
       "cbc:DocumentCurrencyCode": data.moneda,
       ...firmaPlaceholder(data.emisor.ruc, data.emisor.razonSocial),
       ...partySupplier(data.emisor),
       ...partyCustomer(data.cliente),
-      ...paymentTermsContado(),
-      ...taxTotalDocumento(data.moneda, data.subtotal, data.igv, data.items[0].tipoAfectacionIgv),
+      ...paymentTerms(data.moneda, data.condicionPago, data.cuotas),
+      ...taxTotalDocumento(data.moneda, data.igv, data.items),
       ...legalMonetaryTotal(data.moneda, data.subtotal, data.total),
       "cac:InvoiceLine": data.items.map((item) => invoiceLine(data.moneda, item)),
     },
