@@ -175,6 +175,10 @@ export async function tieneCredencialSol(emisorId: string): Promise<boolean> {
 // server/sunat/gre/client.ts. Requiere que ya exista un registro de
 // credenciales SOL (usuario/clave) para este emisor.
 export async function registrarCredencialApiGre(emisorId: string, clientId: string, clientSecret: string) {
+  if (!(await tieneCredencialSol(emisorId))) {
+    throw new Error("Primero guarda el usuario y la clave SOL del emisor.");
+  }
+
   const idCifrado = cifrarSecreto(clientId);
   const secretCifrado = cifrarSecreto(clientSecret);
 

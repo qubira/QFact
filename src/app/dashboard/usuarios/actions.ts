@@ -2,6 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { obtenerSesionActual } from "@/lib/auth/sesionActual";
+import type { EstadoAccion } from "@/lib/estadoAccion";
+import { mensajeError } from "@/lib/mensajeError";
 import {
   crearUsuarioTenant,
   resetearPasswordUsuario,
@@ -9,27 +11,20 @@ import {
   type RolAsignableEnTenant,
 } from "@/server/tenants/usuarios";
 
-// Todas las acciones acá abajo usan sesion.tenantId, nunca un tenantId que
+const SIN_PERMISO = { error: "Solo un administrador de la cuenta puede gestionar usuarios." };
+
+// Todas las acciones de aquí abajo usan el tenantId de la sesión, nunca uno que
 // venga del cliente — un TENANT_ADMIN solo puede gestionar su propio tenant.
-async function exigirTenantAdmin() {
+async function adminActual() {
   const sesion = await obtenerSesionActual();
-  if (sesion?.rol !== "TENANT_ADMIN" || !sesion.tenantId) {
-    throw new Error("No autorizado");
-  }
-  return sesion;
+  return sesion?.rol === "TENANT_ADMIN" && sesion.tenantId
+    ? { userId: sesion.userId, tenantId: sesion.tenantId }
+    : null;
 }
 
-export interface CrearUsuarioState {
-  error?: string;
-  passwordTemporal?: string;
-  email?: string;
-}
-
-export async function crearUsuarioAction(
-  _prevState: CrearUsuarioState,
-  formData: FormData,
-): Promise<CrearUsuarioState> {
-  const sesion = await exigirTenantAdmin();
+export async function crearUsuarioAction(_previo: EstadoAccion, formData: FormData): Promise<EstadoAccion> {
+  const admin = await adminActual();
+  if (!admin) return SIN_PERMISO;
 
   const email = String(formData.get("email") ?? "").trim();
   const rol = String(formData.get("rol") ?? "") as RolAsignableEnTenant;
@@ -38,36 +33,38 @@ export async function crearUsuarioAction(
   }
 
   try {
-    const usuario = await crearUsuarioTenant({ tenantId: sesion.tenantId!, email, rol });
+    const usuario = await crearUsuarioTenant({ tenantId: admin.tenantId, email, rol });
     revalidatePath("/dashboard/usuarios");
-    return { passwordTemporal: usuario.passwordTemporal, email: usuario.email };
+    return { secreto: { titulo: `Contraseña temporal de ${usuario.email}`, valor: usuario.passwordTemporal } };
   } catch {
-    return { error: "No se pudo crear el usuario (¿el email ya existe?)" };
+    return { error: "No se pudo crear el usuario. Revisa si ese email ya está registrado." };
   }
 }
 
-export interface ResetPasswordState {
-  error?: string;
-  passwordTemporal?: string;
-}
-
-export async function resetearPasswordAction(
-  userId: string,
-  _prevState: ResetPasswordState,
-): Promise<ResetPasswordState> {
-  void _prevState; // requerido por la firma de useActionState, no se usa
-  const sesion = await exigirTenantAdmin();
+export async function resetearPasswordAction(userId: string): Promise<EstadoAccion> {
+  const admin = await adminActual();
+  if (!admin) return SIN_PERMISO;
   try {
-    const passwordTemporal = await resetearPasswordUsuario(userId, sesion.tenantId!);
+    const valor = await resetearPasswordUsuario(userId, admin.tenantId);
     revalidatePath("/dashboard/usuarios");
-    return { passwordTemporal };
+    return { secreto: { titulo: "Nueva contraseña temporal", valor } };
   } catch (error) {
-    return { error: error instanceof Error ? error.message : "No se pudo resetear la contraseña" };
+    return { error: mensajeError(error, "No se pudo restablecer la contraseña") };
   }
 }
 
-export async function alternarActivoUsuarioAction(userId: string, activo: boolean): Promise<void> {
-  const sesion = await exigirTenantAdmin();
-  await alternarActivoUsuario(userId, sesion.tenantId!, activo);
+export async function alternarActivoUsuarioAction(userId: string, activo: boolean): Promise<EstadoAccion> {
+  const admin = await adminActual();
+  if (!admin) return SIN_PERMISO;
+  // Evita que el único administrador se deje fuera de su propia cuenta.
+  if (userId === admin.userId) {
+    return { error: "No puedes desactivar tu propio usuario." };
+  }
+  try {
+    await alternarActivoUsuario(userId, admin.tenantId, activo);
+  } catch (error) {
+    return { error: mensajeError(error, "No se pudo actualizar el usuario") };
+  }
   revalidatePath("/dashboard/usuarios");
+  return {};
 }

@@ -1,75 +1,110 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+import { KeyRound } from "lucide-react";
 import { obtenerSesionActual } from "@/lib/auth/sesionActual";
 import { obtenerEmisorActual } from "@/lib/auth/emisorActual";
+import { puedeEscribir } from "@/lib/auth/permisos";
+import { fechaHora } from "@/lib/formato";
 import { listarApiKeys } from "@/server/tenants/apiKeys";
-import { CrearApiKeyForm } from "./CrearApiKeyForm";
-import { RevocarApiKeyButton } from "./RevocarApiKeyButton";
+import { FormAccion } from "@/components/formulario";
+import { Campo, Chip, Encabezado, Panel, SinEmisor, Tabla, Vacio } from "@/components/ui";
+import { crearApiKeyAction, revocarApiKeyAction } from "./actions";
+
+export const metadata: Metadata = { title: "API keys" };
 
 export default async function ApiKeysPage() {
   const sesion = await obtenerSesionActual();
   if (!sesion?.tenantId) {
     redirect("/login");
   }
-
   const emisor = await obtenerEmisorActual(sesion.tenantId);
-  if (!emisor) {
-    return <p className="text-sm text-gray-600">No hay un emisor registrado para tu cuenta.</p>;
-  }
+  if (!emisor) return <SinEmisor />;
 
   const apiKeys = await listarApiKeys(emisor.id);
+  const editable = puedeEscribir(sesion.rol);
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-lg font-semibold text-gray-900">API keys</h1>
-        <p className="text-sm text-gray-500">Para integrar sistemas de terceros con la API REST (/api/v1)</p>
-      </div>
+    <>
+      <Encabezado
+        titulo="API keys"
+        descripcion={
+          <>
+            Conectan tu tienda, ERP o caja con QubiraFact por la API REST en{" "}
+            <code className="font-mono text-[0.8125rem]">/api/v1</code>. Cada clave emite a nombre de{" "}
+            {emisor.razonSocial}.
+          </>
+        }
+      />
 
-      <div className="rounded-lg border border-gray-200 bg-white p-4">
-        <CrearApiKeyForm />
-      </div>
+      {editable && (
+        <Panel titulo="Crear una clave">
+          <FormAccion
+            accion={crearApiKeyAction}
+            boton="Crear API key"
+            enviando="Creando…"
+            className="flex flex-wrap items-end gap-3"
+            limpiar
+          >
+            <Campo etiqueta="Nombre" className="flex-1 basis-60">
+              <input name="nombre" required maxLength={80} placeholder="Ej. Tienda web" className="control" />
+            </Campo>
+          </FormAccion>
+        </Panel>
+      )}
 
-      <div className="overflow-hidden rounded-lg border border-gray-200 bg-white">
-        <table className="min-w-full divide-y divide-gray-200 text-sm">
-          <thead className="bg-gray-50">
-            <tr>
-              <th className="px-4 py-2 text-left font-medium text-gray-500">Nombre</th>
-              <th className="px-4 py-2 text-left font-medium text-gray-500">Prefijo</th>
-              <th className="px-4 py-2 text-left font-medium text-gray-500">Último uso</th>
-              <th className="px-4 py-2 text-left font-medium text-gray-500">Estado</th>
-              <th className="px-4 py-2" />
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-100">
-            {apiKeys.map((apiKey) => (
-              <tr key={apiKey.id}>
-                <td className="px-4 py-2 text-gray-900">{apiKey.nombre}</td>
-                <td className="px-4 py-2 font-mono text-xs text-gray-500">{apiKey.prefijo}…</td>
-                <td className="px-4 py-2 text-gray-700">
-                  {apiKey.ultimoUso ? apiKey.ultimoUso.toISOString() : "nunca"}
-                </td>
-                <td className="px-4 py-2">
-                  <span
-                    className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${
-                      apiKey.activa ? "bg-green-100 text-green-700" : "bg-gray-100 text-gray-500"
-                    }`}
-                  >
-                    {apiKey.activa ? "ACTIVA" : "REVOCADA"}
-                  </span>
-                </td>
-                <td className="px-4 py-2 text-right">{apiKey.activa && <RevocarApiKeyButton id={apiKey.id} />}</td>
-              </tr>
-            ))}
-            {apiKeys.length === 0 && (
+      <Panel sinRelleno>
+        {apiKeys.length === 0 ? (
+          <Vacio icono={<KeyRound aria-hidden />} titulo="No hay API keys">
+            Crea una por cada sistema que conectes; así puedes revocarla sin afectar a los demás.
+          </Vacio>
+        ) : (
+          <Tabla etiqueta="API keys">
+            <thead>
               <tr>
-                <td colSpan={5} className="px-4 py-8 text-center text-gray-400">
-                  Todavía no creaste ninguna API key.
-                </td>
+                <th>Nombre</th>
+                <th>Clave</th>
+                <th>Último uso</th>
+                <th>Estado</th>
+                {editable && <th>
+<span className="sr-only">Acciones</span>
+</th>}
               </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-    </div>
+            </thead>
+            <tbody>
+              {apiKeys.map((apiKey) => (
+                <tr key={apiKey.id}>
+                  <td className="font-semibold">{apiKey.nombre}</td>
+                  <td className="font-mono text-[0.8125rem] text-tinta-suave">{apiKey.prefijo}…</td>
+                  <td className="cifra whitespace-nowrap">
+                    {apiKey.ultimoUso ? fechaHora(apiKey.ultimoUso) : "Nunca"}
+                  </td>
+                  <td>
+                    <Chip tono={apiKey.activa ? "ok" : "neutro"}>{apiKey.activa ? "Activa" : "Revocada"}</Chip>
+                  </td>
+                  {editable && (
+                    <td className="text-right">
+                      {apiKey.activa && (
+                        <FormAccion
+                          accion={revocarApiKeyAction.bind(null, apiKey.id)}
+                          boton="Revocar"
+                          enviando="Revocando…"
+                          claseBoton="btn-peligro btn-chico"
+                          confirmar={{
+                            titulo: `¿Revocar ${apiKey.nombre}?`,
+                            mensaje: "El sistema que la usa dejará de emitir de inmediato. No se puede reactivar.",
+                            boton: "Revocar",
+                            peligro: true,
+                          }}
+                        />
+                      )}
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </Tabla>
+        )}
+      </Panel>
+    </>
   );
 }

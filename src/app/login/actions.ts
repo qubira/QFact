@@ -3,24 +3,34 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { autenticar } from "@/server/auth/login";
+import { destinoTrasLogin } from "@/lib/auth/destino";
 import { COOKIE_NAME, crearSessionToken } from "@/lib/auth/session";
+import { verificarRateLimit } from "@/server/api/rateLimiter";
 
 export interface LoginState {
   error?: string;
 }
 
+const INTENTOS_LOGIN_POR_MINUTO = 8;
+
 export async function loginAction(_prevState: LoginState, formData: FormData): Promise<LoginState> {
   const email = String(formData.get("email") ?? "").trim();
   const password = String(formData.get("password") ?? "");
-  const next = String(formData.get("next") ?? "/dashboard");
+  const next = String(formData.get("next") ?? "");
 
   if (!email || !password) {
     return { error: "Completa email y contraseña" };
   }
 
+  // Frena la fuerza bruta contra una cuenta concreta.
+  const limite = verificarRateLimit(`login:${email.toLowerCase()}`, INTENTOS_LOGIN_POR_MINUTO);
+  if (!limite.permitido) {
+    return { error: `Demasiados intentos. Vuelve a probar en ${limite.reintentarEnSegundos} segundos.` };
+  }
+
   const user = await autenticar(email, password);
   if (!user) {
-    return { error: "Credenciales inválidas" };
+    return { error: "El email o la contraseña no son correctos" };
   }
 
   const token = await crearSessionToken({
@@ -44,11 +54,7 @@ export async function loginAction(_prevState: LoginState, formData: FormData): P
     redirect("/cuenta?forzado=1");
   }
 
-  // Sin un "next" explícito (ej. login directo, no un redirect desde una
-  // ruta protegida), el destino depende del rol — un PLATFORM_ADMIN no tiene
-  // tenantId y /dashboard es un callejón sin salida para esa cuenta.
-  const destinoPorDefecto = user.rol === "PLATFORM_ADMIN" ? "/admin" : "/dashboard";
-  redirect(next.startsWith("/") ? next : destinoPorDefecto);
+  redirect(destinoTrasLogin(next, user.rol));
 }
 
 export async function logoutAction(): Promise<void> {

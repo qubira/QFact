@@ -1,91 +1,78 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { obtenerSesionActual } from "@/lib/auth/sesionActual";
+import { autorizarEscritura } from "@/lib/auth/permisos";
+import type { EstadoAccion } from "@/lib/estadoAccion";
+import { mensajeError } from "@/lib/mensajeError";
 import { prisma } from "@/server/db/client";
-import { firmarComprobante } from "@/server/comprobantes/firmarComprobante";
-import { enviarComprobante } from "@/server/comprobantes/enviarComprobante";
+import { emitirComprobante } from "@/server/comprobantes/emitirComprobante";
 import { consultarEstadoComunicacionBaja, crearYEnviarComunicacionBaja } from "@/server/comprobantes/bajas";
 
-// Reintenta firmar (si quedó BORRADOR) y/o enviar (si quedó FIRMADO) a SUNAT.
-export async function reenviarComprobanteAction(comprobanteId: string): Promise<void> {
-  const sesion = await obtenerSesionActual();
-  if (!sesion?.tenantId) {
-    throw new Error("Sesión inválida");
-  }
-
-  const comprobante = await prisma.comprobante.findUnique({
-    where: { id: comprobanteId },
-    include: { emisor: true },
-  });
-  if (!comprobante || comprobante.emisor.tenantId !== sesion.tenantId) {
-    throw new Error("No encontrado");
-  }
-
-  if (comprobante.estado === "BORRADOR") {
-    await firmarComprobante(comprobanteId);
-  }
-  await enviarComprobante(comprobanteId);
-  revalidatePath(`/dashboard/comprobantes/${comprobanteId}`);
+async function comprobanteDelTenant(id: string, tenantId: string) {
+  return prisma.comprobante.findFirst({ where: { id, emisor: { tenantId } } });
 }
 
-export interface BajaComprobanteState {
-  error?: string;
-  ok?: boolean;
+// Reintenta firmar (si quedó BORRADOR) y/o enviar (si quedó FIRMADO) a SUNAT.
+export async function reenviarComprobanteAction(comprobanteId: string): Promise<EstadoAccion> {
+  const { error, sesion } = await autorizarEscritura();
+  if (!sesion) return { error };
+  if (!(await comprobanteDelTenant(comprobanteId, sesion.tenantId))) {
+    return { error: "Comprobante no encontrado" };
+  }
+
+  try {
+    await emitirComprobante(comprobanteId);
+    return {};
+  } catch (causa) {
+    return { error: mensajeError(causa, "No se pudo enviar el comprobante a SUNAT.") };
+  } finally {
+    revalidatePath("/dashboard", "layout");
+  }
 }
 
 export async function darDeBajaComprobanteAction(
   comprobanteId: string,
-  _prevState: BajaComprobanteState,
+  _previo: EstadoAccion,
   formData: FormData,
-): Promise<BajaComprobanteState> {
-  const sesion = await obtenerSesionActual();
-  if (!sesion?.tenantId) {
-    return { error: "Sesión inválida" };
-  }
-
-  const comprobante = await prisma.comprobante.findUnique({
-    where: { id: comprobanteId },
-    include: { emisor: true },
-  });
-  if (!comprobante || comprobante.emisor.tenantId !== sesion.tenantId) {
+): Promise<EstadoAccion> {
+  const { error, sesion } = await autorizarEscritura();
+  if (!sesion) return { error };
+  const comprobante = await comprobanteDelTenant(comprobanteId, sesion.tenantId);
+  if (!comprobante) {
     return { error: "Comprobante no encontrado" };
   }
-
-  const motivo = String(formData.get("motivo") ?? "").trim();
 
   try {
     await crearYEnviarComunicacionBaja({
       emisorId: comprobante.emisorId,
-      comprobanteId: comprobante.id,
-      motivo,
+      comprobanteId,
+      motivo: String(formData.get("motivo") ?? "").trim(),
     });
-  } catch (error) {
-    return { error: error instanceof Error ? error.message : "No se pudo enviar la comunicación de baja" };
+    return { ok: "Comunicación de baja enviada a SUNAT." };
+  } catch (causa) {
+    return { error: mensajeError(causa, "No se pudo enviar la comunicación de baja.") };
+  } finally {
+    revalidatePath("/dashboard", "layout");
   }
-
-  revalidatePath(`/dashboard/comprobantes/${comprobanteId}`);
-  revalidatePath("/dashboard");
-  revalidatePath("/dashboard/tributos");
-  return { ok: true };
 }
 
-export async function consultarEstadoBajaAction(bajaId: string, comprobanteId: string): Promise<void> {
-  const sesion = await obtenerSesionActual();
-  if (!sesion?.tenantId) {
-    throw new Error("Sesión inválida");
-  }
-
-  const baja = await prisma.comunicacionBaja.findUnique({
-    where: { id: bajaId },
-    include: { emisor: true },
+export async function consultarEstadoBajaAction(bajaId: string): Promise<EstadoAccion> {
+  const { error, sesion } = await autorizarEscritura();
+  if (!sesion) return { error };
+  const baja = await prisma.comunicacionBaja.findFirst({
+    where: { id: bajaId, emisor: { tenantId: sesion.tenantId } },
   });
-  if (!baja || baja.emisor.tenantId !== sesion.tenantId) {
-    throw new Error("No encontrado");
+  if (!baja) {
+    return { error: "Comunicación de baja no encontrada" };
   }
 
-  await consultarEstadoComunicacionBaja(bajaId);
-  revalidatePath(`/dashboard/comprobantes/${comprobanteId}`);
-  revalidatePath("/dashboard");
-  revalidatePath("/dashboard/tributos");
+  try {
+    const actual = await consultarEstadoComunicacionBaja(bajaId);
+    revalidatePath("/dashboard", "layout");
+    return actual.estado === "ENVIADO"
+      ? { ok: "SUNAT todavía la está procesando. Vuelve a consultar en unos minutos." }
+      : {};
+  } catch (causa) {
+    return { error: mensajeError(causa, "No se pudo consultar el estado en SUNAT.") };
+  }
 }

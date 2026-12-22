@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { obtenerSesionActual } from "@/lib/auth/sesionActual";
 import { obtenerEmisorActual } from "@/lib/auth/emisorActual";
 import { anioMesPeru } from "@/lib/fechaPeru";
+import { leerPeriodo } from "@/lib/periodo";
 import { generarCsvRegistroVentas, obtenerReporteTributarioMensual } from "@/server/tributos/reporteMensual";
 
 export async function GET(request: Request) {
@@ -16,9 +17,10 @@ export async function GET(request: Request) {
   }
 
   const url = new URL(request.url);
-  const actual = anioMesPeru(new Date());
-  const anio = Number(url.searchParams.get("anio")) || actual.anio;
-  const mes = Math.min(Math.max(Number(url.searchParams.get("mes")) || actual.mes, 1), 12);
+  const { anio, mes } = leerPeriodo(
+    { anio: url.searchParams.get("anio"), mes: url.searchParams.get("mes") },
+    anioMesPeru(new Date()),
+  );
 
   const reporte = await obtenerReporteTributarioMensual(emisor.id, anio, mes);
   const csv = generarCsvRegistroVentas(reporte);

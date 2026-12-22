@@ -1,32 +1,34 @@
+import Link from "next/link";
 import { obtenerInfoCertificadoActivo } from "@/server/tenants/certificados";
 import { evaluarVencimientoCertificado } from "@/lib/certificadoVencimiento";
+import { fecha } from "@/lib/formato";
+import { Aviso } from "@/components/ui";
 
 export async function CertificadoVencimientoBanner({ emisorId }: { emisorId: string }) {
   const certificado = await obtenerInfoCertificadoActivo(emisorId);
   if (!certificado) return null;
 
   const { estado, diasParaVencer } = evaluarVencimientoCertificado(certificado.fechaVencimiento);
-  const fechaTexto = certificado.fechaVencimiento.toISOString().slice(0, 10);
+  if (estado === "vigente") return null;
 
-  if (estado === "vencido") {
-    return (
-      <div className="mb-4 rounded-md border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800">
-        <p className="font-medium">El certificado digital venció el {fechaTexto}.</p>
-        <p>No se pueden firmar comprobantes nuevos hasta subir un certificado vigente en la sección Emisor.</p>
-      </div>
-    );
-  }
+  const cuando = fecha(certificado.fechaVencimiento);
+  const accion = (
+    <Link href="/dashboard/emisor#certificado" className="btn btn-secundario btn-chico">
+      Subir certificado
+    </Link>
+  );
 
-  if (estado === "por_vencer") {
-    return (
-      <div className="mb-4 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-        <p className="font-medium">
-          El certificado digital vence en {diasParaVencer} día{diasParaVencer === 1 ? "" : "s"} ({fechaTexto}).
-        </p>
-        <p>Renuévalo antes de esa fecha para no interrumpir la emisión de comprobantes.</p>
-      </div>
-    );
-  }
-
-  return null;
+  return estado === "vencido" ? (
+    <Aviso tono="error" titulo={`El certificado digital venció el ${cuando}`} accion={accion}>
+      No podrás firmar comprobantes nuevos hasta subir uno vigente.
+    </Aviso>
+  ) : (
+    <Aviso
+      tono="aviso"
+      titulo={`El certificado digital vence en ${diasParaVencer} día${diasParaVencer === 1 ? "" : "s"} (${cuando})`}
+      accion={accion}
+    >
+      Renuévalo antes de esa fecha para no dejar de emitir.
+    </Aviso>
+  );
 }

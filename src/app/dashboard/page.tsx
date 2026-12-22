@@ -1,183 +1,236 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { EstadoComprobante, Prisma, TipoComprobante } from "@/generated/prisma/client";
+import { ArrowRight, Check, FilePlus2, ReceiptText } from "lucide-react";
 import { obtenerSesionActual } from "@/lib/auth/sesionActual";
 import { obtenerEmisorActual } from "@/lib/auth/emisorActual";
-import { prisma } from "@/server/db/client";
-import { formatearFechaPeru } from "@/lib/fechaPeru";
-import { REGIMENES_TRIBUTARIOS } from "@/server/sunat/regimenes";
-import { etiquetaTipoContribuyente } from "@/server/sunat/ruc";
-import { EstadoBadge } from "./EstadoBadge";
-import { ConteoMensualBanner } from "./ConteoMensualBanner";
+import { puedeEscribir } from "@/lib/auth/permisos";
+import { MESES } from "@/lib/etiquetas";
+import { monto } from "@/lib/formato";
+import { obtenerConteoMensualActual } from "@/server/billing/conteoMensual";
+import { obtenerResumenInicio } from "@/server/comprobantes/resumen";
+import { obtenerInfoCertificadoActivo } from "@/server/tenants/certificados";
+import { tieneCredencialSol } from "@/server/tenants/emisores";
+import { GraficoVentas, Medidor } from "@/components/GraficoVentas";
+import { ListaComprobantes } from "@/components/ListaComprobantes";
+import { Aviso, Encabezado, Panel, SinEmisor, Vacio } from "@/components/ui";
 import { CertificadoVencimientoBanner } from "./CertificadoVencimientoBanner";
 
-export default async function DashboardPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ tipo?: string; estado?: string; q?: string }>;
-}) {
+export const metadata: Metadata = { title: "Inicio" };
+
+export default async function InicioPage() {
   const sesion = await obtenerSesionActual();
   if (!sesion?.tenantId) {
     redirect("/login");
   }
-
   const emisor = await obtenerEmisorActual(sesion.tenantId);
-  if (!emisor) {
-    return <p className="text-sm text-gray-600">Todavía no hay un emisor registrado para tu cuenta.</p>;
-  }
+  if (!emisor) return <SinEmisor />;
 
-  const params = await searchParams;
-  const tipoFiltro =
-    params.tipo && Object.values(TipoComprobante).includes(params.tipo as TipoComprobante)
-      ? (params.tipo as TipoComprobante)
-      : undefined;
-  const estadoFiltro =
-    params.estado && Object.values(EstadoComprobante).includes(params.estado as EstadoComprobante)
-      ? (params.estado as EstadoComprobante)
-      : undefined;
-  const query = params.q?.trim() || "";
+  const [resumen, conteo, certificado, tieneSol] = await Promise.all([
+    obtenerResumenInicio(emisor.id),
+    obtenerConteoMensualActual(emisor.id),
+    obtenerInfoCertificadoActivo(emisor.id),
+    tieneCredencialSol(emisor.id),
+  ]);
 
-  const where: Prisma.ComprobanteWhereInput = {
-    emisorId: emisor.id,
-    ...(tipoFiltro ? { tipoComprobante: tipoFiltro } : {}),
-    ...(estadoFiltro ? { estado: estadoFiltro } : {}),
-    ...(query
-      ? {
-          OR: [
-            { serie: { contains: query, mode: "insensitive" } },
-            { clienteRazonSocial: { contains: query, mode: "insensitive" } },
-            { clienteNumDoc: { contains: query, mode: "insensitive" } },
-          ],
-        }
-      : {}),
-  };
+  const mesActual = resumen.meses[resumen.meses.length - 1];
+  const mesAnterior = resumen.meses[resumen.meses.length - 2];
+  const variacion =
+    mesAnterior.total > 0 ? Math.round(((mesActual.total - mesAnterior.total) / mesAnterior.total) * 100) : null;
+  const editable = puedeEscribir(sesion.rol);
 
-  const comprobantes = await prisma.comprobante.findMany({
-    where,
-    orderBy: { createdAt: "desc" },
-    take: 100,
-  });
+  const pasos = [
+    { hecho: Boolean(certificado), texto: "Sube tu certificado digital", href: "/dashboard/emisor#certificado" },
+    { hecho: tieneSol, texto: "Registra tu usuario y clave SOL", href: "/dashboard/emisor#sol" },
+    { hecho: resumen.ultimos.length > 0, texto: "Emite tu primer comprobante", href: "/dashboard/comprobantes/nuevo" },
+  ];
+  const configurado = Boolean(certificado) && tieneSol;
 
-  const infoRegimen = REGIMENES_TRIBUTARIOS[emisor.regimenTributario];
+  const pendientes = [
+    {
+      cantidad: resumen.sinEnviar,
+      texto: "sin respuesta de SUNAT",
+      singular: "comprobante",
+      plural: "comprobantes",
+      href: "/dashboard/comprobantes?estado=PENDIENTES",
+    },
+    {
+      cantidad: resumen.rechazados,
+      texto: "este mes",
+      singular: "comprobante rechazado",
+      plural: "comprobantes rechazados",
+      href: "/dashboard/comprobantes?estado=RECHAZADO",
+    },
+    {
+      cantidad: resumen.guiasPendientes,
+      texto: "sin respuesta de SUNAT",
+      singular: "guía",
+      plural: "guías",
+      href: "/dashboard/guias-remision",
+    },
+  ].filter((p) => p.cantidad > 0);
 
   return (
-    <div>
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-lg font-semibold text-gray-900">Comprobantes</h1>
-          <p className="text-sm text-gray-500">
-            {emisor.razonSocial} — RUC {emisor.ruc} ({etiquetaTipoContribuyente(emisor.ruc)}) ·{" "}
-            <span className="font-medium text-gray-700">{infoRegimen.nombreCorto}</span> · Ambiente{" "}
-            {emisor.ambienteSunat}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Link
-            href="/dashboard/tributos"
-            className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
-          >
-            Ver tributos del mes
-          </Link>
-          <Link
-            href="/dashboard/comprobantes/nuevo"
-            className="rounded-md bg-gray-900 px-3 py-2 text-sm font-medium text-white hover:bg-gray-800"
-          >
-            + Nuevo comprobante
-          </Link>
-        </div>
-      </div>
+    <>
+      <Encabezado
+        titulo="Inicio"
+        descripcion={`Así va ${emisor.nombreComercial || emisor.razonSocial} en ${MESES[mesActual.mes - 1].toLowerCase()} de ${mesActual.anio}.`}
+      />
 
-      <ConteoMensualBanner emisorId={emisor.id} />
+      {!configurado && (
+        <Panel titulo="Prepara tu cuenta para emitir" descripcion="Sin estos datos SUNAT no puede recibir tus comprobantes.">
+          <ol className="grid gap-3 sm:grid-cols-3">
+            {pasos.map((paso, i) => (
+              <li key={paso.texto}>
+                <Link
+                  href={paso.href}
+                  className="flex h-full items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-marca-50"
+                >
+                  <span
+                    className={`flex size-8 shrink-0 items-center justify-center rounded-full font-bold ${
+                      paso.hecho ? "bg-ok-fondo text-ok" : "bg-marca-100 text-marca-700"
+                    }`}
+                  >
+                    {paso.hecho ? <Check aria-label="Listo" className="size-4" /> : i + 1}
+                  </span>
+                  <span className={paso.hecho ? "text-tinta-suave" : "font-semibold"}>{paso.texto}</span>
+                </Link>
+              </li>
+            ))}
+          </ol>
+        </Panel>
+      )}
+
       <CertificadoVencimientoBanner emisorId={emisor.id} />
 
-      <form method="GET" className="mb-4 flex flex-wrap items-center gap-2">
-        <input
-          name="q"
-          defaultValue={query}
-          placeholder="Buscar por cliente, RUC/DNI o serie..."
-          className="w-64 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-900"
-        />
-        <select
-          name="tipo"
-          defaultValue={tipoFiltro ?? ""}
-          className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900"
-        >
-          <option value="">Todos los tipos</option>
-          <option value="FACTURA">Factura</option>
-          <option value="BOLETA">Boleta</option>
-          <option value="NOTA_CREDITO">Nota de Crédito</option>
-          <option value="NOTA_DEBITO">Nota de Débito</option>
-        </select>
-        <select
-          name="estado"
-          defaultValue={estadoFiltro ?? ""}
-          className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900"
-        >
-          <option value="">Todos los estados</option>
-          <option value="ACEPTADO">ACEPTADO</option>
-          <option value="OBSERVADO">OBSERVADO</option>
-          <option value="RECHAZADO">RECHAZADO</option>
-          <option value="ANULADO">ANULADO</option>
-          <option value="FIRMADO">FIRMADO</option>
-          <option value="BORRADOR">BORRADOR</option>
-        </select>
-        <button
-          type="submit"
-          className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
-        >
-          Filtrar
-        </button>
-        {(query || tipoFiltro || estadoFiltro) && (
-          <Link href="/dashboard" className="text-sm text-gray-500 underline hover:text-gray-700">
-            Limpiar
-          </Link>
-        )}
-      </form>
+      {conteo.agotado ? (
+        <Aviso tono="error" titulo={`Llegaste al límite de ${conteo.limite} comprobantes del mes`}>
+          SUNAT no permite emitir más este mes con esta modalidad (SEE-SFS). Contacta a QUBIRA para cambiarla.
+        </Aviso>
+      ) : (
+        conteo.alerta && (
+          <Aviso tono="aviso" titulo={`Te quedan ${conteo.limite - conteo.cantidadEmitida} comprobantes este mes`}>
+            SUNAT limita esta modalidad (SEE-SFS) a {conteo.limite} al mes. Si esperas superarlos seguido, consulta con
+            QUBIRA otra modalidad.
+          </Aviso>
+        )
+      )}
 
-      <div className="overflow-hidden rounded-lg border border-gray-200 bg-white">
-        <table className="min-w-full divide-y divide-gray-200 text-sm">
-          <thead className="bg-gray-50">
-            <tr>
-              <th className="px-4 py-2 text-left font-medium text-gray-500">Comprobante</th>
-              <th className="px-4 py-2 text-left font-medium text-gray-500">Tipo</th>
-              <th className="px-4 py-2 text-left font-medium text-gray-500">Cliente</th>
-              <th className="px-4 py-2 text-left font-medium text-gray-500">Fecha</th>
-              <th className="px-4 py-2 text-right font-medium text-gray-500">Total</th>
-              <th className="px-4 py-2 text-left font-medium text-gray-500">Estado</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-100">
-            {comprobantes.map((c) => (
-              <tr key={c.id} className="hover:bg-gray-50">
-                <td className="px-4 py-2">
-                  <Link href={`/dashboard/comprobantes/${c.id}`} className="font-medium text-gray-900 hover:underline">
-                    {c.serie}-{c.correlativo}
-                  </Link>
-                </td>
-                <td className="px-4 py-2 text-xs text-gray-500">{c.tipoComprobante.replace("_", " ")}</td>
-                <td className="px-4 py-2 text-gray-700">
-                  {c.clienteRazonSocial}
-                  <span className="ml-1.5 text-xs text-gray-400">({c.clienteNumDoc})</span>
-                </td>
-                <td className="px-4 py-2 text-gray-700">{formatearFechaPeru(c.fechaEmision)}</td>
-                <td className="px-4 py-2 text-right text-gray-700">
-                  {c.moneda} {c.total.toFixed(2)}
-                </td>
-                <td className="px-4 py-2">
-                  <EstadoBadge estado={c.estado} />
-                </td>
-              </tr>
-            ))}
-            {comprobantes.length === 0 && (
-              <tr>
-                <td colSpan={6} className="px-4 py-8 text-center text-gray-400">
-                  No se encontraron comprobantes.
-                </td>
-              </tr>
+      <section className="panel grid lg:grid-cols-[2fr_3fr]">
+        <div className="flex flex-col justify-between gap-8 p-6">
+          <div>
+            <h2 className="text-tinta-suave">Ventas de {MESES[mesActual.mes - 1].toLowerCase()}</h2>
+            <p className="cifra mt-1 text-4xl font-bold tracking-tight">{monto(mesActual.total)}</p>
+            <p className="mt-2 text-tinta-suave">
+              {variacion === null
+                ? "Con IGV, notas de crédito descontadas."
+                : variacion === 0
+                  ? `Igual que en ${MESES[mesAnterior.mes - 1].toLowerCase()}.`
+                  : `${Math.abs(variacion)}% ${variacion > 0 ? "más" : "menos"} que en todo ${MESES[mesAnterior.mes - 1].toLowerCase()}.`}
+            </p>
+            {resumen.enDolares > 0 && (
+              <p className="mt-1 text-tinta-suave">
+                No incluye {resumen.enDolares} comprobante{resumen.enDolares === 1 ? "" : "s"} en dólares.
+              </p>
             )}
-          </tbody>
-        </table>
-      </div>
-    </div>
+          </div>
+
+          <dl className="space-y-5">
+            <div className="flex items-baseline justify-between gap-4">
+              <dt className="text-tinta-suave">IGV de tus ventas</dt>
+              <dd className="cifra text-lg font-bold">{monto(mesActual.igv)}</dd>
+            </div>
+            <div>
+              <div className="mb-2 flex items-baseline justify-between gap-4">
+                <dt className="text-tinta-suave">Comprobantes emitidos</dt>
+                <dd className="cifra">
+                  <span className="text-lg font-bold">{conteo.cantidadEmitida}</span>
+                  <span className="text-tinta-suave"> de {conteo.limite}</span>
+                </dd>
+              </div>
+              <Medidor
+                etiqueta="Comprobantes emitidos este mes"
+                valor={conteo.cantidadEmitida}
+                maximo={conteo.limite}
+                aviso={conteo.umbralAlerta}
+                peligro={conteo.limite}
+              />
+            </div>
+          </dl>
+        </div>
+
+        <div className="border-t border-linea p-6 lg:border-l lg:border-t-0">
+          <h2 className="mb-4 font-semibold">
+            Últimos 6 meses <span className="font-normal text-tinta-suave">en soles</span>
+          </h2>
+          <GraficoVentas meses={resumen.meses} />
+        </div>
+      </section>
+
+      {(pendientes.length > 0 || resumen.bajasPendientes.length > 0) && (
+        <Panel titulo="Por atender" sinRelleno>
+          <ul className="divide-y divide-linea">
+            {pendientes.map((p) => (
+              <li key={p.href}>
+                <Link href={p.href} className="flex items-center gap-3 px-5 py-3 transition-colors hover:bg-marca-50">
+                  <span className="cifra flex h-7 min-w-7 items-center justify-center rounded-full bg-aviso-fondo px-2 font-bold text-aviso">
+                    {p.cantidad}
+                  </span>
+                  <span className="flex-1">
+                    {p.cantidad === 1 ? p.singular : p.plural} {p.texto}
+                  </span>
+                  <ArrowRight aria-hidden className="size-4 text-tinta-suave" />
+                </Link>
+              </li>
+            ))}
+            {resumen.bajasPendientes.map((b) => (
+              <li key={b.identificador}>
+                <Link
+                  href={`/dashboard/comprobantes/${b.comprobanteId}`}
+                  className="flex items-center gap-3 px-5 py-3 transition-colors hover:bg-marca-50"
+                >
+                  <span className="cifra flex h-7 min-w-7 items-center justify-center rounded-full bg-info-fondo px-2 font-bold text-info">
+                    1
+                  </span>
+                  <span className="flex-1">baja en proceso ({b.identificador})</span>
+                  <ArrowRight aria-hidden className="size-4 text-tinta-suave" />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
+
+      <Panel
+        titulo="Últimos comprobantes"
+        sinRelleno
+        acciones={
+          resumen.ultimos.length > 0 && (
+            <Link href="/dashboard/comprobantes" className="enlace">
+              Ver todos
+            </Link>
+          )
+        }
+      >
+        {resumen.ultimos.length > 0 ? (
+          <ListaComprobantes comprobantes={resumen.ultimos} />
+        ) : (
+          <Vacio
+            icono={<ReceiptText aria-hidden />}
+            titulo="Todavía no emites comprobantes"
+            accion={
+              editable && (
+                <Link href="/dashboard/comprobantes/nuevo" className="btn btn-primario">
+                  <FilePlus2 aria-hidden />
+                  Emitir el primero
+                </Link>
+              )
+            }
+          >
+            Cuando emitas una factura o boleta verás aquí si SUNAT la aceptó.
+          </Vacio>
+        )}
+      </Panel>
+    </>
   );
 }

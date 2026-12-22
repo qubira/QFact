@@ -1,15 +1,22 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { FileCheck2, FileCode2, FileText, Send } from "lucide-react";
 import { obtenerSesionActual } from "@/lib/auth/sesionActual";
+import { puedeEscribir } from "@/lib/auth/permisos";
 import { prisma } from "@/server/db/client";
-import { formatearFechaPeru } from "@/lib/fechaPeru";
+import { documentoIdentidad, NOMBRE_TIPO } from "@/lib/etiquetas";
+import { fecha, fechaHora, fechaIsoCorta, monto } from "@/lib/formato";
 import { desglosarItemsPorAfectacion } from "@/server/comprobantes/calculos";
 import { esComprobanteAnulablePorBaja } from "@/server/comprobantes/bajas";
 import { esOperacionGratuita } from "@/server/sunat/catalogs/tipoAfectacionIgv";
-import { EstadoBadge } from "@/app/dashboard/EstadoBadge";
-import { ReenviarButton } from "./ReenviarButton";
-import { BajaComprobanteForm } from "./BajaComprobanteForm";
-import { consultarEstadoBajaAction } from "./actions";
+import { Bitacora, ultimoError } from "@/components/Bitacora";
+import { FormAccion } from "@/components/formulario";
+import { Totales } from "@/components/Totales";
+import { Aviso, Campo, Dato, Encabezado, EstadoChip, Panel, Tabla } from "@/components/ui";
+import { consultarEstadoBajaAction, darDeBajaComprobanteAction, reenviarComprobanteAction } from "./actions";
+
+export const metadata: Metadata = { title: "Comprobante" };
 
 export default async function ComprobanteDetallePage({ params }: { params: Promise<{ id: string }> }) {
   const sesion = await obtenerSesionActual();
@@ -18,243 +25,281 @@ export default async function ComprobanteDetallePage({ params }: { params: Promi
   }
 
   const { id } = await params;
-  const comprobante = await prisma.comprobante.findUnique({
-    where: { id },
+  const comprobante = await prisma.comprobante.findFirst({
+    where: { id, emisor: { tenantId: sesion.tenantId } },
     include: {
       items: { orderBy: { numeroItem: "asc" } },
-      emisor: true,
       eventos: { orderBy: { createdAt: "asc" } },
       comunicacionesBaja: { orderBy: { createdAt: "desc" } },
+      documentoReferencia: { select: { id: true, serie: true, correlativo: true } },
+      notasRelacionadas: { select: { id: true, serie: true, correlativo: true, tipoComprobante: true, estado: true } },
     },
   });
-
-  if (!comprobante || comprobante.emisor.tenantId !== sesion.tenantId) {
+  if (!comprobante) {
     notFound();
   }
 
-  const itemsConValor = comprobante.items.map((item) => ({
-    tipoAfectacionIgv: item.tipoAfectacionIgv,
+  const { estado, moneda } = comprobante;
+  const editable = puedeEscribir(sesion.rol);
+  const numero = `${comprobante.serie}-${comprobante.correlativo}`;
+  const items = comprobante.items.map((item) => ({
+    ...item,
     valorVenta: esOperacionGratuita(item.tipoAfectacionIgv)
-      ? item.cantidad.mul(item.valorUnitario).toDecimalPlaces(2).toString()
-      : item.totalItem.minus(item.igv).toString(),
+      ? item.cantidad.mul(item.valorUnitario).toDecimalPlaces(2)
+      : item.totalItem.minus(item.igv),
   }));
-  const desglose = desglosarItemsPorAfectacion(itemsConValor);
-
+  const desglose = desglosarItemsPorAfectacion(
+    items.map((i) => ({ tipoAfectacionIgv: i.tipoAfectacionIgv, valorVenta: i.valorVenta.toString() })),
+  );
   const cuotas = Array.isArray(comprobante.cuotas)
     ? (comprobante.cuotas as Array<{ monto: string; fechaVencimiento: string }>)
     : [];
 
+  const vigente = estado === "ACEPTADO" || estado === "OBSERVADO";
+  const pendiente = estado === "FIRMADO" || estado === "BORRADOR";
+  const bajaEnCurso = comprobante.comunicacionesBaja.some((b) => b.estado === "ENVIADO");
   const puedeBaja =
-    (comprobante.estado === "ACEPTADO" || comprobante.estado === "OBSERVADO") &&
+    editable &&
+    vigente &&
+    !bajaEnCurso &&
     esComprobanteAnulablePorBaja(comprobante.tipoComprobante, comprobante.serie);
-
-  const esBoletaAceptada =
-    comprobante.tipoComprobante === "BOLETA" &&
-    (comprobante.estado === "ACEPTADO" || comprobante.estado === "OBSERVADO");
-
-  const bajaPendiente = comprobante.comunicacionesBaja.find((b) => b.estado === "ENVIADO");
+  const puedeAnularConNota = editable && vigente && comprobante.tipoComprobante === "BOLETA";
+  const base = `/dashboard/comprobantes/${comprobante.id}`;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-lg font-semibold text-gray-900">
-            {comprobante.serie}-{comprobante.correlativo}
-          </h1>
-          <p className="text-sm text-gray-500">
-            {comprobante.clienteRazonSocial} ({comprobante.clienteNumDoc}) ·{" "}
-            {formatearFechaPeru(comprobante.fechaEmision)} · {comprobante.condicionPago}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <EstadoBadge estado={comprobante.estado} />
-          {(comprobante.estado === "FIRMADO" || comprobante.estado === "BORRADOR") && (
-            <ReenviarButton id={comprobante.id} esBorrador={comprobante.estado === "BORRADOR"} />
-          )}
-          {comprobante.hashDigest && (
-            <a
-              href={`/dashboard/comprobantes/${comprobante.id}/pdf`}
-              target="_blank"
-              rel="noreferrer"
-              className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50"
-            >
-              PDF
-            </a>
-          )}
-          {comprobante.xmlFirmado && (
-            <a
-              href={`/dashboard/comprobantes/${comprobante.id}/xml`}
-              className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50"
-            >
-              XML
-            </a>
-          )}
-          {comprobante.cdrXml && (
-            <a
-              href={`/dashboard/comprobantes/${comprobante.id}/cdr`}
-              className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50"
-            >
-              CDR
-            </a>
-          )}
-        </div>
-      </div>
+    <>
+      <Encabezado
+        volver={{ href: "/dashboard/comprobantes", texto: "Comprobantes" }}
+        titulo={
+          <>
+            <span className="cifra">{numero}</span>
+            <EstadoChip estado={estado} />
+          </>
+        }
+        descripcion={`${NOMBRE_TIPO[comprobante.tipoComprobante]} emitida el ${fechaHora(comprobante.fechaEmision)}`}
+        acciones={
+          <>
+            {comprobante.xmlFirmado && (
+              <a href={`${base}/xml`} className="btn btn-secundario">
+                <FileCode2 aria-hidden />
+                XML
+              </a>
+            )}
+            {comprobante.cdrXml && (
+              <a href={`${base}/cdr`} className="btn btn-secundario" title="Constancia de recepción de SUNAT">
+                <FileCheck2 aria-hidden />
+                CDR
+              </a>
+            )}
+            {comprobante.hashDigest && (
+              <a href={`${base}/pdf`} target="_blank" rel="noreferrer" className="btn btn-primario">
+                <FileText aria-hidden />
+                Ver PDF
+              </a>
+            )}
+          </>
+        }
+      />
 
-      {(comprobante.estado === "FIRMADO" || comprobante.estado === "BORRADOR") && (
-        <div className="rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
-          {comprobante.estado === "BORRADOR"
-            ? "Este comprobante quedó en BORRADOR (aún sin firmar — verifica que tengas certificado digital vigente y credenciales SOL cargadas). Usa 'Firmar y enviar a SUNAT' para completar el envío."
-            : "Este comprobante está firmado pero no se confirmó el envío a SUNAT (probablemente un corte de red). El correlativo ya está reservado; usa 'Reintentar envío a SUNAT' para reenviarlo."}
-        </div>
+      {pendiente && (
+        <Aviso
+          tono="aviso"
+          titulo="SUNAT todavía no tiene este comprobante"
+          accion={
+            editable && (
+              <FormAccion
+                accion={reenviarComprobanteAction.bind(null, comprobante.id)}
+                boton={
+                  <>
+                    <Send aria-hidden />
+                    Enviar a SUNAT
+                  </>
+                }
+                enviando="Enviando…"
+              />
+            )
+          }
+        >
+          <p>{ultimoError(comprobante.eventos) ?? "El envío se interrumpió antes de terminar."}</p>
+          <p>El número {numero} ya está reservado: al reintentar se usa el mismo.</p>
+        </Aviso>
+      )}
+
+      {estado === "ENVIADO" && (
+        <Aviso tono="info" titulo="Envío en curso">
+          Se envió a SUNAT y falta su respuesta. Recarga la página en unos segundos.
+        </Aviso>
       )}
 
       {comprobante.cdrDescripcion && (
-        <div className="rounded-md border border-gray-200 bg-white p-4 text-sm text-gray-700">
-          <p className="font-medium text-gray-900">Respuesta de SUNAT</p>
-          <p>Código: {comprobante.cdrCodigoRespuesta}</p>
-          <p>{comprobante.cdrDescripcion}</p>
-        </div>
+        <Aviso
+          tono={estado === "RECHAZADO" ? "error" : estado === "OBSERVADO" ? "aviso" : "ok"}
+          titulo={`Respuesta de SUNAT (código ${comprobante.cdrCodigoRespuesta})`}
+        >
+          <p className="[overflow-wrap:anywhere]">{comprobante.cdrDescripcion}</p>
+          {estado === "RECHAZADO" && (
+            <p>Un comprobante rechazado no tiene validez. Corrige el dato y emite uno nuevo.</p>
+          )}
+        </Aviso>
       )}
 
-      {cuotas.length > 0 && (
-        <div className="rounded-md border border-gray-200 bg-white p-4 text-sm">
-          <p className="mb-2 font-medium text-gray-900">Cronograma de cuotas (Crédito)</p>
-          <ul className="space-y-1 text-xs text-gray-700">
-            {cuotas.map((c, idx) => (
-              <li key={idx}>
-                Cuota {idx + 1}: {comprobante.moneda} {Number(c.monto).toFixed(2)} — Vence {c.fechaVencimiento}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      <div className="overflow-hidden rounded-lg border border-gray-200 bg-white">
-        <table className="min-w-full divide-y divide-gray-200 text-sm">
-          <thead className="bg-gray-50">
-            <tr>
-              <th className="px-4 py-2 text-left font-medium text-gray-500">Descripción</th>
-              <th className="px-4 py-2 text-left font-medium text-gray-500">Afect.</th>
-              <th className="px-4 py-2 text-right font-medium text-gray-500">Cant.</th>
-              <th className="px-4 py-2 text-right font-medium text-gray-500">V. Unit.</th>
-              <th className="px-4 py-2 text-right font-medium text-gray-500">Importe</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-100">
-            {comprobante.items.map((item) => {
-              const valorNeto = esOperacionGratuita(item.tipoAfectacionIgv)
-                ? item.cantidad.mul(item.valorUnitario).toFixed(2)
-                : item.totalItem.minus(item.igv).toFixed(2);
-              return (
-                <tr key={item.id}>
-                  <td className="px-4 py-2 text-gray-700">{item.descripcion}</td>
-                  <td className="px-4 py-2 text-xs text-gray-500">{item.tipoAfectacionIgv}</td>
-                  <td className="px-4 py-2 text-right text-gray-700">{item.cantidad.toString()}</td>
-                  <td className="px-4 py-2 text-right text-gray-700">{item.valorUnitario.toFixed(2)}</td>
-                  <td className="px-4 py-2 text-right text-gray-700">{valorNeto}</td>
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="min-w-0 space-y-6">
+          <Panel titulo="Detalle" sinRelleno>
+            <Tabla etiqueta="Ítems del comprobante">
+              <thead>
+                <tr>
+                  <th>Descripción</th>
+                  <th className="num">Cantidad</th>
+                  <th className="num">Valor unit.</th>
+                  <th className="num">Importe</th>
                 </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        <div className="border-t border-gray-200 px-4 py-3 text-right text-sm">
-          {desglose.opGravadas > 0 && (
-            <p className="text-gray-500">
-              Op. Gravada: {comprobante.moneda} {desglose.opGravadas.toFixed(2)}
-            </p>
+              </thead>
+              <tbody>
+                {items.map((item) => (
+                  <tr key={item.id}>
+                    <td className="min-w-44">
+                      {item.descripcion}
+                      <span className="block text-xs text-tinta-suave">Afectación {item.tipoAfectacionIgv}</span>
+                    </td>
+                    <td className="num">
+                      {item.cantidad.toString()} {item.unidadMedida}
+                    </td>
+                    <td className="num">{item.valorUnitario.toFixed(3).replace(/0$/, "")}</td>
+                    <td className="num font-semibold">{item.valorVenta.toFixed(2)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </Tabla>
+            <div className="border-t border-linea p-5">
+              <Totales
+                moneda={moneda}
+                {...desglose}
+                igv={Number(comprobante.igv)}
+                total={Number(comprobante.total)}
+                className="ml-auto max-w-xs"
+              />
+            </div>
+          </Panel>
+
+          {(puedeBaja || puedeAnularConNota || comprobante.comunicacionesBaja.length > 0) && (
+            <Panel titulo="Anulación">
+              <div className="space-y-5">
+                {comprobante.comunicacionesBaja.map((baja) => (
+                  <div key={baja.id} className="space-y-3">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <span className="cifra font-semibold">{baja.identificador}</span>
+                      <EstadoChip estado={baja.estado} />
+                      {baja.cdrDescripcion && <span className="text-tinta-suave">{baja.cdrDescripcion}</span>}
+                    </div>
+                    {editable && baja.estado === "ENVIADO" && baja.ticket && (
+                      <FormAccion
+                        accion={consultarEstadoBajaAction.bind(null, baja.id)}
+                        boton="Consultar en SUNAT"
+                        enviando="Consultando…"
+                        claseBoton="btn-secundario"
+                      />
+                    )}
+                  </div>
+                ))}
+
+                {puedeBaja && (
+                  <FormAccion
+                    accion={darDeBajaComprobanteAction.bind(null, comprobante.id)}
+                    boton="Comunicar baja"
+                    enviando="Enviando a SUNAT…"
+                    claseBoton="btn-peligro"
+                    className="space-y-4"
+                    confirmar={{
+                      titulo: `¿Anular ${numero}?`,
+                      mensaje: "Se enviará la comunicación de baja a SUNAT. No se puede revertir.",
+                      boton: "Sí, anular",
+                      peligro: true,
+                    }}
+                  >
+                    <Campo
+                      etiqueta="Motivo de la baja"
+                      ayuda="SUNAT acepta bajas hasta 7 días después de la emisión."
+                    >
+                      <input
+                        name="motivo"
+                        required
+                        minLength={3}
+                        maxLength={100}
+                        placeholder="Ej. Error en el monto facturado"
+                        className="control"
+                      />
+                    </Campo>
+                  </FormAccion>
+                )}
+
+                {puedeAnularConNota && (
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <p className="max-w-[48ch] text-tinta-suave">
+                      Las boletas se anulan emitiendo una nota de crédito con el motivo 01, Anulación de la operación.
+                    </p>
+                    <Link
+                      href={`/dashboard/comprobantes/nuevo?tipo=NOTA_CREDITO&ref=${comprobante.id}`}
+                      className="btn btn-secundario"
+                    >
+                      Crear nota de crédito
+                    </Link>
+                  </div>
+                )}
+              </div>
+            </Panel>
           )}
-          {desglose.opExoneradas > 0 && (
-            <p className="text-gray-500">
-              Op. Exonerada: {comprobante.moneda} {desglose.opExoneradas.toFixed(2)}
-            </p>
-          )}
-          {desglose.opInafectas > 0 && (
-            <p className="text-gray-500">
-              Op. Inafecta: {comprobante.moneda} {desglose.opInafectas.toFixed(2)}
-            </p>
-          )}
-          {desglose.opExportacion > 0 && (
-            <p className="text-gray-500">
-              Op. Exportación: {comprobante.moneda} {desglose.opExportacion.toFixed(2)}
-            </p>
-          )}
-          {desglose.opGratuitas > 0 && (
-            <p className="text-gray-400">
-              Op. Gratuita (ref.): {comprobante.moneda} {desglose.opGratuitas.toFixed(2)}
-            </p>
-          )}
-          <p className="text-gray-500">
-            IGV: {comprobante.moneda} {comprobante.igv.toFixed(2)}
-          </p>
-          <p className="font-semibold text-gray-900">
-            Total: {comprobante.moneda} {comprobante.total.toFixed(2)}
-          </p>
+        </div>
+
+        <div className="min-w-0 space-y-6">
+          <Panel titulo="Datos">
+            <dl className="space-y-4">
+              <Dato etiqueta="Cliente">
+                {comprobante.clienteRazonSocial}
+                <span className="cifra block font-normal text-tinta-suave">
+                  {documentoIdentidad(comprobante.clienteTipoDoc, comprobante.clienteNumDoc)}
+                </span>
+              </Dato>
+              <Dato etiqueta="Forma de pago">
+                {comprobante.condicionPago === "Credito" ? "Crédito" : "Contado"}
+                {cuotas.length > 0 && (
+                  <ol className="cifra mt-1 space-y-0.5 font-normal text-tinta-suave">
+                    {cuotas.map((cuota, i) => (
+                      <li key={i} className="flex justify-between gap-2">
+                        <span>{fechaIsoCorta(cuota.fechaVencimiento)}</span>
+                        <span>{monto(cuota.monto, moneda)}</span>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </Dato>
+              {comprobante.documentoReferencia && (
+                <Dato etiqueta="Afecta a">
+                  <Link href={`/dashboard/comprobantes/${comprobante.documentoReferencia.id}`} className="enlace cifra">
+                    {comprobante.documentoReferencia.serie}-{comprobante.documentoReferencia.correlativo}
+                  </Link>
+                </Dato>
+              )}
+              {comprobante.notasRelacionadas.length > 0 && (
+                <Dato etiqueta="Notas relacionadas">
+                  <ul className="space-y-1.5">
+                    {comprobante.notasRelacionadas.map((nota) => (
+                      <li key={nota.id} className="flex flex-wrap items-center gap-2">
+                        <Link href={`/dashboard/comprobantes/${nota.id}`} className="enlace cifra">
+                          {nota.serie}-{nota.correlativo}
+                        </Link>
+                        <EstadoChip estado={nota.estado} />
+                      </li>
+                    ))}
+                  </ul>
+                </Dato>
+              )}
+              <Dato etiqueta="Fecha de emisión">{fecha(comprobante.fechaEmision)}</Dato>
+            </dl>
+          </Panel>
+          <Bitacora eventos={comprobante.eventos} />
         </div>
       </div>
-
-      {/* Anulación / Comunicación de Baja */}
-      {(puedeBaja || esBoletaAceptada || comprobante.comunicacionesBaja.length > 0) && (
-        <section className="rounded-lg border border-gray-200 bg-white p-4 space-y-3">
-          <h2 className="text-sm font-semibold text-gray-900">Anulación ante SUNAT</h2>
-
-          {comprobante.comunicacionesBaja.length > 0 && (
-            <div className="space-y-2 text-xs text-gray-700">
-              {comprobante.comunicacionesBaja.map((b) => (
-                <div key={b.id} className="flex flex-wrap items-center justify-between gap-2 rounded bg-gray-50 p-2.5">
-                  <div>
-                    <span className="font-medium text-gray-900">{b.identificador}</span> — Estado: {b.estado}
-                    {b.ticket && <span className="ml-2 text-gray-500">Ticket: {b.ticket}</span>}
-                    {b.cdrDescripcion && <p className="text-gray-600">{b.cdrDescripcion}</p>}
-                  </div>
-                  {b.estado === "ENVIADO" && b.ticket && (
-                    <form action={consultarEstadoBajaAction.bind(null, b.id, comprobante.id)}>
-                      <button
-                        type="submit"
-                        className="rounded border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-800 hover:bg-gray-100"
-                      >
-                        Consultar estado de baja
-                      </button>
-                    </form>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-
-          {puedeBaja && !bajaPendiente && (
-            <BajaComprobanteForm
-              comprobanteId={comprobante.id}
-              numero={`${comprobante.serie}-${comprobante.correlativo}`}
-            />
-          )}
-
-          {esBoletaAceptada && (
-            <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-gray-600">
-              <p>
-                En SUNAT las Boletas de Venta se anulan emitiendo una <strong>Nota de Crédito</strong> con motivo{" "}
-                <em>01 — Anulación de la operación</em>.
-              </p>
-              <Link
-                href={`/dashboard/comprobantes/nuevo?tipo=NOTA_CREDITO&ref=${comprobante.id}`}
-                className="rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-sm font-medium text-amber-900 hover:bg-amber-100"
-              >
-                Anular con Nota de Crédito
-              </Link>
-            </div>
-          )}
-        </section>
-      )}
-
-      <div>
-        <h2 className="mb-2 text-sm font-semibold text-gray-900">Bitácora</h2>
-        <ul className="space-y-1 text-sm text-gray-600">
-          {comprobante.eventos.map((evento) => (
-            <li key={evento.id}>
-              {evento.createdAt.toISOString()} — {evento.estadoAnterior ?? "—"} → {evento.estadoNuevo}
-            </li>
-          ))}
-        </ul>
-      </div>
-    </div>
+    </>
   );
 }

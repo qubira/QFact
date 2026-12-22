@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatearFechaPeru, formatearHoraPeru, anioMesPeru } from "./fechaPeru";
+import { anioMesPeru, fechaPeruDesdeIso, formatearFechaPeru, formatearHoraPeru } from "./fechaPeru";
 
 describe("fechaPeru", () => {
   // Regresión del bug real: 22:00 hora Perú cae, en UTC, al día siguiente.
@@ -28,5 +28,11 @@ describe("fechaPeru", () => {
     const instante = new Date(Date.UTC(2026, 0, 5, 10, 5, 3)); // 2026-01-05 10:05:03 UTC = 05:05:03 Perú
     expect(formatearFechaPeru(instante)).toBe("2026-01-05");
     expect(formatearHoraPeru(instante)).toBe("05:05:03");
+  });
+});
+
+describe("fechaPeruDesdeIso", () => {
+  it("conserva el día elegido al volver a formatearlo en hora Perú", () => {
+    expect(formatearFechaPeru(fechaPeruDesdeIso("2026-08-07"))).toBe("2026-08-07");
   });
 });

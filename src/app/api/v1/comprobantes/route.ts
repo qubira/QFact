@@ -5,8 +5,8 @@ import { autenticarApiRequest } from "@/server/auth/apiAuth";
 import { respuestaError } from "@/lib/api/respuestaError";
 import { prisma } from "@/server/db/client";
 import { crearComprobante, resolverSerieParaComprobante } from "@/server/comprobantes/crearComprobante";
-import { firmarComprobante } from "@/server/comprobantes/firmarComprobante";
-import { enviarComprobante } from "@/server/comprobantes/enviarComprobante";
+import { emitirComprobante } from "@/server/comprobantes/emitirComprobante";
+import { leerLimite } from "@/lib/api/limite";
 import { REGIMENES_TRIBUTARIOS } from "@/server/sunat/regimenes";
 
 const itemSchema = z.object({
@@ -92,7 +92,7 @@ export async function POST(request: Request) {
     const comprobanteId = resultado.comprobante.id;
 
     try {
-      const enviado = await firmarYEnviar(comprobanteId);
+      const enviado = await emitirComprobante(comprobanteId);
       return NextResponse.json(serializar(enviado), { status: 201 });
     } catch (error) {
       const actual = await prisma.comprobante.findUniqueOrThrow({ where: { id: comprobanteId } });
@@ -104,11 +104,6 @@ export async function POST(request: Request) {
   } catch (error) {
     return respuestaError(error);
   }
-}
-
-async function firmarYEnviar(comprobanteId: string) {
-  await firmarComprobante(comprobanteId);
-  return enviarComprobante(comprobanteId);
 }
 
 function serializar(c: {
@@ -139,8 +134,7 @@ export async function GET(request: Request) {
   try {
     const emisor = await autenticarApiRequest(request);
 
-    const url = new URL(request.url);
-    const limit = Math.min(Math.max(Number(url.searchParams.get("limit") ?? 20), 1), 100);
+    const limit = leerLimite(request.url);
 
     const comprobantes = await prisma.comprobante.findMany({
       where: { emisorId: emisor.id },

@@ -89,7 +89,7 @@ export async function enviarComprobante(comprobanteId: string) {
     const cdrXml = await client.sendBill(nombre, comprobante.xmlFirmado);
     return await procesarCdr(comprobanteId, cdrXml);
   } catch (error) {
-    if (error instanceof SunatSoapFaultError) {
+    if (error instanceof SunatSoapFaultError && !error.esReintentable) {
       return prisma.$transaction(async (tx) => {
         const actualizado = await tx.comprobante.update({
           where: { id: comprobanteId },
@@ -111,7 +111,7 @@ export async function enviarComprobante(comprobanteId: string) {
       });
     }
 
-    // Error de red/infraestructura (no un rechazo de SUNAT): no sabemos con
+    // Error de red/infraestructura o de acceso (no un rechazo de SUNAT): no sabemos con
     // certeza si SUNAT llegó a procesar el envío, pero es más seguro dejarlo
     // reintentable (vuelve a FIRMADO) que dejarlo atascado en ENVIADO sin
     // CDR y sin botón de reintento en la UI.

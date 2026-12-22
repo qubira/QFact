@@ -5,6 +5,7 @@ import {
   AfectacionIgvNoPermitidaEnRegimenError,
   ClienteInvalidoParaComprobanteError,
   ComprobanteNoPermitidoPorRegimenError,
+  CuotasInvalidasError,
   DocumentoReferenciaInvalidoError,
   SerieNoEncontradaError,
   TenantSuspendidoError,
@@ -15,16 +16,22 @@ import {
   esAfectacionPermitidaEnRegimen,
   esComprobantePermitidoEnRegimen,
 } from "@/server/sunat/regimenes";
+import { formatearFechaPeru } from "@/lib/fechaPeru";
 import { TOPE_BOLETA_SIN_DOCUMENTO } from "@/server/sunat/catalogs/catalogo06";
+import { CODIGOS_AFECTACION_VALIDOS } from "@/server/sunat/catalogs/tipoAfectacionIgv";
 import { calcularTotales } from "./calculos";
 
 const itemSchema = z.object({
   codigoProducto: z.string().optional(),
-  descripcion: z.string().min(1),
-  unidadMedida: z.string().min(1),
-  cantidad: z.number().positive(),
-  valorUnitario: z.number().nonnegative(),
-  tipoAfectacionIgv: z.string().min(1),
+  descripcion: z.string().trim().min(1, "Cada ítem necesita una descripción"),
+  unidadMedida: z.string().min(1, "Cada ítem necesita una unidad de medida"),
+  cantidad: z.number("La cantidad de cada ítem debe ser un número").positive("La cantidad de cada ítem debe ser mayor a 0"),
+  valorUnitario: z
+    .number("El valor unitario de cada ítem debe ser un número")
+    .nonnegative("El valor unitario no puede ser negativo"),
+  tipoAfectacionIgv: z
+    .string()
+    .refine((codigo) => CODIGOS_AFECTACION_VALIDOS.has(codigo), "Código de afectación IGV inválido (catálogo 07)"),
 });
 
 const cuotaSchema = z.object({
@@ -51,10 +58,10 @@ export const crearComprobanteSchema = z
     moneda: z.string().default("PEN"),
     cliente: z.object({
       tipoDoc: z.string().min(1),
-      numDoc: z.string().min(1),
-      razonSocial: z.string().min(1),
+      numDoc: z.string().min(1, "Falta el número de documento del cliente"),
+      razonSocial: z.string().trim().min(1, "Falta la razón social o el nombre del cliente"),
     }),
-    items: z.array(itemSchema).min(1),
+    items: z.array(itemSchema).min(1, "Agrega al menos un ítem"),
     condicionPago: z.enum(["Contado", "Credito"]).default("Contado"),
     cuotas: z.array(cuotaSchema).optional(),
     // Notas de crédito/débito: comprobante que están afectando y motivo (catálogo 09/10).
@@ -145,6 +152,23 @@ export async function resolverSerieParaComprobante(
   });
 }
 
+export function validarCuotas(
+  cuotas: Array<{ monto: string; fechaVencimiento: string }>,
+  total: Prisma.Decimal,
+  fechaEmision: Date,
+) {
+  const suma = cuotas.reduce((acc, c) => acc.plus(new Prisma.Decimal(c.monto).toDecimalPlaces(2)), new Prisma.Decimal(0));
+  if (suma.greaterThan(total)) {
+    throw new CuotasInvalidasError(
+      `Las cuotas suman ${suma.toFixed(2)} y el comprobante es por ${total.toFixed(2)}. Ajusta los montos.`,
+    );
+  }
+  const emision = formatearFechaPeru(fechaEmision);
+  if (cuotas.some((c) => c.fechaVencimiento <= emision)) {
+    throw new CuotasInvalidasError("Cada cuota debe vencer después de la fecha de emisión.");
+  }
+}
+
 async function crearComprobanteEnTransaccion(
   tx: Prisma.TransactionClient,
   data: z.output<typeof crearComprobanteSchema>,
@@ -229,6 +253,12 @@ async function crearComprobanteEnTransaccion(
     throw new ClienteInvalidoParaComprobanteError(
       `Las Boletas por S/ ${TOPE_BOLETA_SIN_DOCUMENTO}.00 o más requieren identificar al cliente con DNI, Carnet de Extranjería, Pasaporte o RUC.`,
     );
+  }
+
+  // SUNAT valida las cuotas contra el importe total: no pueden sumar más que
+  // el comprobante, y cada una vence después de la fecha de emisión.
+  if (data.condicionPago === "Credito" && data.cuotas) {
+    validarCuotas(data.cuotas, totales.total, data.fechaEmision);
   }
 
   // Gate del límite 500/mes antes de reservar correlativo.

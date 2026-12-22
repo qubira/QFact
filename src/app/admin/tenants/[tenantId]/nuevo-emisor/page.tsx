@@ -1,8 +1,16 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { exigirPlataforma } from "@/lib/auth/plataforma";
 import { prisma } from "@/server/db/client";
-import { AgregarEmisorForm } from "./AgregarEmisorForm";
+import { CamposEmisorNuevo } from "@/components/CamposEmisorNuevo";
+import { FormAccion } from "@/components/formulario";
+import { Encabezado, Panel } from "@/components/ui";
+import { agregarEmisorAction } from "./actions";
+
+export const metadata: Metadata = { title: "Agregar RUC" };
 
 export default async function NuevoEmisorPage({ params }: { params: Promise<{ tenantId: string }> }) {
+  await exigirPlataforma();
   const { tenantId } = await params;
   const tenant = await prisma.tenant.findUnique({ where: { id: tenantId } });
   if (!tenant) {
@@ -10,14 +18,22 @@ export default async function NuevoEmisorPage({ params }: { params: Promise<{ te
   }
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-lg font-semibold text-gray-900">Nuevo RUC para {tenant.nombreComercial}</h1>
-        <p className="text-sm text-gray-500">
-          Crea un emisor más (en Beta) para este tenant, con series por defecto y homologación PENDIENTE.
-        </p>
-      </div>
-      <AgregarEmisorForm tenantId={tenant.id} />
-    </div>
+    <>
+      <Encabezado
+        volver={{ href: "/admin/tenants", texto: "Clientes" }}
+        titulo={`Agregar RUC a ${tenant.nombreComercial}`}
+        descripcion="Empieza en el ambiente de pruebas, con sus series ya creadas."
+      />
+      <Panel>
+        <FormAccion
+          accion={agregarEmisorAction.bind(null, tenant.id)}
+          boton="Agregar RUC"
+          enviando="Agregando…"
+          className="space-y-6"
+        >
+          <CamposEmisorNuevo />
+        </FormAccion>
+      </Panel>
+    </>
   );
 }

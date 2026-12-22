@@ -1,26 +1,22 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { Download, Landmark } from "lucide-react";
 import { obtenerSesionActual } from "@/lib/auth/sesionActual";
 import { obtenerEmisorActual } from "@/lib/auth/emisorActual";
-import { anioMesPeru, formatearFechaPeru } from "@/lib/fechaPeru";
+import { anioMesPeru } from "@/lib/fechaPeru";
+import { MESES } from "@/lib/etiquetas";
+import { fecha, monto } from "@/lib/formato";
+import { leerPeriodo } from "@/lib/periodo";
 import { obtenerReporteTributarioMensual } from "@/server/tributos/reporteMensual";
 import { LISTA_REGIMENES, REGIMENES_TRIBUTARIOS, UIT_2026 } from "@/server/sunat/regimenes";
-import { etiquetaTipoContribuyente } from "@/server/sunat/ruc";
+import { Medidor } from "@/components/GraficoVentas";
+import { SelectorPeriodo } from "@/components/SelectorPeriodo";
+import { Aviso, Chip, Dato, Encabezado, Panel, SinEmisor, Tabla, Vacio } from "@/components/ui";
 
-const MESES = [
-  "Enero",
-  "Febrero",
-  "Marzo",
-  "Abril",
-  "Mayo",
-  "Junio",
-  "Julio",
-  "Agosto",
-  "Septiembre",
-  "Octubre",
-  "Noviembre",
-  "Diciembre",
-];
+export const metadata: Metadata = { title: "Tributos" };
+
+const TONO_ALERTA = { danger: "error", warning: "aviso", info: "info" } as const;
 
 export default async function TributosPage({
   searchParams,
@@ -31,321 +27,232 @@ export default async function TributosPage({
   if (!sesion?.tenantId) {
     redirect("/login");
   }
-
   const emisor = await obtenerEmisorActual(sesion.tenantId);
-  if (!emisor) {
-    return <p className="text-sm text-gray-600">No hay un emisor registrado para tu cuenta.</p>;
-  }
+  if (!emisor) return <SinEmisor />;
 
-  const params = await searchParams;
   const hoy = anioMesPeru(new Date());
-  const anio = Number(params.anio) || hoy.anio;
-  const mes = Math.min(Math.max(Number(params.mes) || hoy.mes, 1), 12);
-
-  const reporte = await obtenerReporteTributarioMensual(emisor.id, anio, mes);
-  const infoRegimen = REGIMENES_TRIBUTARIOS[reporte.emisor.regimenTributario];
-
-  const aniosDisponibles = [hoy.anio - 1, hoy.anio, hoy.anio + 1];
+  const { anio, mes } = leerPeriodo(await searchParams, hoy);
+  const { resumenPen, tributos, conteoPorTipo, filas } = await obtenerReporteTributarioMensual(emisor.id, anio, mes);
+  const regimen = REGIMENES_TRIBUTARIOS[emisor.regimenTributario];
+  const esNrus = emisor.regimenTributario === "NRUS";
+  const periodo = `${MESES[mes - 1]} ${anio}`;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="text-lg font-semibold text-gray-900">Tributos y Registro de Ventas</h1>
-          <p className="text-sm text-gray-500">
-            {emisor.razonSocial} · RUC {emisor.ruc} ({etiquetaTipoContribuyente(emisor.ruc)})
-          </p>
-          <p className="mt-1 text-xs text-gray-600">
-            Régimen activo: <span className="font-semibold text-gray-900">{infoRegimen.nombre}</span> ·{" "}
-            <Link href="/dashboard/emisor" className="underline hover:text-gray-900">
-              Cambiar régimen o datos fiscales
+    <>
+      <Encabezado
+        titulo="Tributos"
+        descripcion={
+          <>
+            Estimado según tus comprobantes aceptados en el {regimen.nombre}.{" "}
+            <Link href="/dashboard/emisor" className="enlace">
+              Cambiar régimen
             </Link>
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <form method="GET" className="flex items-center gap-2">
-            <select
-              name="mes"
-              defaultValue={mes}
-              className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900"
-            >
-              {MESES.map((nombre, idx) => (
-                <option key={nombre} value={idx + 1}>
-                  {nombre}
-                </option>
-              ))}
-            </select>
-            <select
-              name="anio"
-              defaultValue={anio}
-              className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900"
-            >
-              {aniosDisponibles.map((a) => (
-                <option key={a} value={a}>
-                  {a}
-                </option>
-              ))}
-            </select>
-            <button
-              type="submit"
-              className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
-            >
-              Consultar
-            </button>
-          </form>
-
-          <a
-            href={`/dashboard/tributos/export?anio=${anio}&mes=${mes}`}
-            className="rounded-md bg-gray-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-gray-800"
-          >
-            Exportar CSV (SIRE)
+          </>
+        }
+        acciones={
+          <a href={`/dashboard/tributos/export?anio=${anio}&mes=${mes}`} className="btn btn-secundario">
+            <Download aria-hidden />
+            Exportar CSV
           </a>
-        </div>
-      </div>
+        }
+      />
 
-      {/* Alertas tributarias */}
-      {reporte.tributos.alertas.length > 0 && (
-        <div className="space-y-2">
-          {reporte.tributos.alertas.map((alerta, idx) => {
-            const estilo =
-              alerta.nivel === "danger"
-                ? "border-red-300 bg-red-50 text-red-900"
-                : alerta.nivel === "warning"
-                  ? "border-amber-300 bg-amber-50 text-amber-900"
-                  : "border-blue-200 bg-blue-50 text-blue-900";
-            return (
-              <div key={idx} className={`rounded-md border px-4 py-3 text-sm ${estilo}`}>
-                {alerta.mensaje}
-              </div>
-            );
-          })}
-        </div>
-      )}
+      <SelectorPeriodo anio={anio} mes={mes} anioActual={hoy.anio} />
 
-      {/* Tarjetas de resumen tributario */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-lg border border-gray-200 bg-white p-4">
-          <p className="text-xs font-medium text-gray-500">Ingresos netos del mes (PEN)</p>
-          <p className="mt-1 text-xl font-semibold text-gray-900">
-            S/ {reporte.resumenPen.ingresosNetosMes.toFixed(2)}
-          </p>
-          <p className="mt-1 text-xs text-gray-500">
-            Total facturado: S/ {reporte.resumenPen.totalBrutoMes.toFixed(2)}
+      {tributos.alertas.map((alerta) => (
+        <Aviso key={alerta.mensaje} tono={TONO_ALERTA[alerta.nivel]}>
+          {alerta.mensaje}
+        </Aviso>
+      ))}
+
+      <section className="panel grid lg:grid-cols-[2fr_3fr]">
+        <div className="border-b border-linea p-6 lg:border-b-0 lg:border-r">
+          <h2 className="text-tinta-suave">Tributos estimados de {MESES[mes - 1].toLowerCase()}</h2>
+          <p className="cifra mt-1 text-4xl font-bold tracking-tight">{monto(tributos.totalTributosEstimados)}</p>
+          <p className="mt-2 text-tinta-suave">
+            {esNrus ? "Cuota única del mes." : "El IGV baja cuando restas el de tus compras."}
           </p>
         </div>
-
-        <div className="rounded-lg border border-gray-200 bg-white p-4">
-          <p className="text-xs font-medium text-gray-500">
-            {reporte.emisor.regimenTributario === "NRUS" ? "IGV (Nuevo RUS)" : "IGV Débito Fiscal (18%)"}
-          </p>
-          <p className="mt-1 text-xl font-semibold text-gray-900">
-            S/ {reporte.tributos.igvDebitoFiscal.toFixed(2)}
-          </p>
-          <p className="mt-1 text-xs text-gray-500">
-            {reporte.emisor.regimenTributario === "NRUS"
-              ? "Incluido en cuota única mensual"
-              : "Antes de restar IGV de compras"}
-          </p>
-        </div>
-
-        <div className="rounded-lg border border-gray-200 bg-white p-4">
-          <p className="text-xs font-medium text-gray-500">{reporte.tributos.etiquetaRenta}</p>
-          <p className="mt-1 text-xl font-semibold text-gray-900">
-            S/ {(reporte.tributos.cuotaNrus ?? reporte.tributos.impuestoRentaMensual).toFixed(2)}
-          </p>
-          <p className="mt-1 text-xs text-gray-500">
-            {reporte.emisor.regimenTributario === "NRUS"
-              ? `Categoría sugerida: ${reporte.tributos.categoriaNrusSugerida}`
-              : infoRegimen.requiereDeclaracionAnual
-                ? "Sujeto a regularización en DJ Anual"
-                : "Pago definitivo mensual"}
-          </p>
-        </div>
-
-        <div className="rounded-lg border border-gray-900 bg-gray-900 p-4 text-white">
-          <p className="text-xs font-medium text-gray-300">Total tributos estimados ({MESES[mes - 1]})</p>
-          <p className="mt-1 text-xl font-semibold">S/ {reporte.tributos.totalTributosEstimados.toFixed(2)}</p>
-          <p className="mt-1 text-xs text-gray-300">
-            Acumulado {anio}: S/ {reporte.resumenPen.ingresosAcumuladosAnio.toFixed(2)}
-          </p>
-        </div>
-      </div>
-
-      {/* Barras de progreso de topes del régimen */}
-      {(reporte.tributos.porcentajeTopeMensual !== null || reporte.tributos.porcentajeTopeAnual !== null) && (
-        <section className="rounded-lg border border-gray-200 bg-white p-4 space-y-3">
-          <h2 className="text-sm font-semibold text-gray-900">Control de topes — {infoRegimen.nombreCorto}</h2>
-
-          {reporte.tributos.porcentajeTopeMensual !== null && infoRegimen.topeMensualSoles && (
-            <div>
-              <div className="flex justify-between text-xs text-gray-600">
-                <span>Tope mensual (S/ {infoRegimen.topeMensualSoles.toLocaleString("es-PE")})</span>
-                <span>
-                  S/ {reporte.resumenPen.totalBrutoMes.toFixed(2)} ({reporte.tributos.porcentajeTopeMensual}%)
-                </span>
-              </div>
-              <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-gray-100">
-                <div
-                  className={`h-full ${reporte.tributos.porcentajeTopeMensual >= 90 ? "bg-red-600" : reporte.tributos.porcentajeTopeMensual >= 62.5 ? "bg-amber-500" : "bg-emerald-600"}`}
-                  style={{ width: `${Math.min(100, reporte.tributos.porcentajeTopeMensual)}%` }}
-                />
-              </div>
-            </div>
-          )}
-
-          {reporte.tributos.porcentajeTopeAnual !== null && infoRegimen.topeAnualSoles && (
-            <div>
-              <div className="flex justify-between text-xs text-gray-600">
-                <span>Tope anual (S/ {infoRegimen.topeAnualSoles.toLocaleString("es-PE")})</span>
-                <span>
-                  S/ {reporte.resumenPen.ingresosAcumuladosAnio.toFixed(2)} ({reporte.tributos.porcentajeTopeAnual}%)
-                </span>
-              </div>
-              <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-gray-100">
-                <div
-                  className={`h-full ${reporte.tributos.porcentajeTopeAnual >= 85 ? "bg-red-600" : "bg-blue-600"}`}
-                  style={{ width: `${Math.min(100, reporte.tributos.porcentajeTopeAnual)}%` }}
-                />
-              </div>
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* Desglose por tipo de afectación IGV */}
-      <section className="rounded-lg border border-gray-200 bg-white p-4">
-        <h2 className="mb-3 text-sm font-semibold text-gray-900">Desglose de operaciones del mes (PEN)</h2>
-        <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-5">
-          <div>
-            <p className="text-xs text-gray-500">Op. Gravadas (10)</p>
-            <p className="font-medium text-gray-900">S/ {reporte.resumenPen.opGravadas.toFixed(2)}</p>
-          </div>
-          <div>
-            <p className="text-xs text-gray-500">Op. Exoneradas (20)</p>
-            <p className="font-medium text-gray-900">S/ {reporte.resumenPen.opExoneradas.toFixed(2)}</p>
-          </div>
-          <div>
-            <p className="text-xs text-gray-500">Op. Inafectas (30)</p>
-            <p className="font-medium text-gray-900">S/ {reporte.resumenPen.opInafectas.toFixed(2)}</p>
-          </div>
-          <div>
-            <p className="text-xs text-gray-500">Exportación (40)</p>
-            <p className="font-medium text-gray-900">S/ {reporte.resumenPen.opExportacion.toFixed(2)}</p>
-          </div>
-          <div>
-            <p className="text-xs text-gray-500">Gratuitas (ref.)</p>
-            <p className="font-medium text-gray-900">S/ {reporte.resumenPen.opGratuitas.toFixed(2)}</p>
-          </div>
-        </div>
-        <p className="mt-3 text-xs text-gray-500">
-          Comprobantes contabilizados (ACEPTADOS/OBSERVADOS): {reporte.conteoPorTipo.facturas} Factura(s),{" "}
-          {reporte.conteoPorTipo.boletas} Boleta(s), {reporte.conteoPorTipo.notasCredito} Nota(s) de Crédito (restan),{" "}
-          {reporte.conteoPorTipo.notasDebito} Nota(s) de Débito (suman).
-        </p>
+        <dl className="grid content-center gap-x-8 gap-y-5 p-6 sm:grid-cols-2">
+          <Cifra etiqueta="Ingresos netos del mes" nota={`Facturado con IGV: ${monto(resumenPen.totalBrutoMes)}`}>
+            {monto(resumenPen.ingresosNetosMes)}
+          </Cifra>
+          <Cifra etiqueta={`Acumulado ${anio}`} nota="Ingresos netos desde enero">
+            {monto(resumenPen.ingresosAcumuladosAnio)}
+          </Cifra>
+          <Cifra etiqueta="IGV de ventas" nota={esNrus ? "Incluido en la cuota única" : "Débito fiscal, 18%"}>
+            {monto(tributos.igvDebitoFiscal)}
+          </Cifra>
+          <Cifra
+            etiqueta={tributos.etiquetaRenta}
+            nota={
+              esNrus
+                ? `Categoría sugerida: ${tributos.categoriaNrusSugerida}`
+                : regimen.requiereDeclaracionAnual
+                  ? "Se regulariza en la declaración anual"
+                  : "Pago definitivo del mes"
+            }
+          >
+            {monto(tributos.cuotaNrus ?? tributos.impuestoRentaMensual)}
+          </Cifra>
+        </dl>
       </section>
 
-      {/* Registro de ventas del período */}
-      <section className="overflow-hidden rounded-lg border border-gray-200 bg-white">
-        <div className="border-b border-gray-200 px-4 py-3">
-          <h2 className="text-sm font-semibold text-gray-900">
-            Registro de Ventas — {MESES[mes - 1]} {anio}
-          </h2>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-gray-200 text-xs">
-            <thead className="bg-gray-50">
+      {(tributos.porcentajeTopeMensual !== null || tributos.porcentajeTopeAnual !== null) && (
+        <Panel titulo="Topes de tu régimen" descripcion="Si los superas, SUNAT te exige cambiar de régimen o categoría.">
+          <div className="grid gap-6 sm:grid-cols-2">
+            {tributos.porcentajeTopeMensual !== null && regimen.topeMensualSoles && (
+              <Tope
+                titulo="Este mes"
+                valor={resumenPen.totalBrutoMes}
+                tope={regimen.topeMensualSoles}
+                porcentaje={tributos.porcentajeTopeMensual}
+                aviso={62.5}
+                peligro={90}
+              />
+            )}
+            {tributos.porcentajeTopeAnual !== null && regimen.topeAnualSoles && (
+              <Tope
+                titulo={`En ${anio}`}
+                valor={resumenPen.ingresosAcumuladosAnio}
+                tope={regimen.topeAnualSoles}
+                porcentaje={tributos.porcentajeTopeAnual}
+                aviso={70}
+                peligro={85}
+              />
+            )}
+          </div>
+        </Panel>
+      )}
+
+      <Panel
+        titulo="Operaciones por tipo"
+        descripcion={`Facturas: ${conteoPorTipo.facturas}. Boletas: ${conteoPorTipo.boletas}. Notas de crédito, que restan: ${conteoPorTipo.notasCredito}. Notas de débito: ${conteoPorTipo.notasDebito}.`}
+      >
+        <dl className="cifra grid grid-cols-2 gap-5 sm:grid-cols-5">
+          <Dato etiqueta="Gravadas">{monto(resumenPen.opGravadas)}</Dato>
+          <Dato etiqueta="Exoneradas">{monto(resumenPen.opExoneradas)}</Dato>
+          <Dato etiqueta="Inafectas">{monto(resumenPen.opInafectas)}</Dato>
+          <Dato etiqueta="Exportación">{monto(resumenPen.opExportacion)}</Dato>
+          <Dato etiqueta="Gratuitas (referencial)">{monto(resumenPen.opGratuitas)}</Dato>
+        </dl>
+      </Panel>
+
+      <Panel titulo={`Registro de ventas, ${periodo.toLowerCase()}`} sinRelleno>
+        {filas.length === 0 ? (
+          <Vacio icono={<Landmark aria-hidden />} titulo={`Sin ventas en ${periodo.toLowerCase()}`}>
+            Solo se cuentan los comprobantes que SUNAT aceptó.
+          </Vacio>
+        ) : (
+          <Tabla etiqueta="Registro de ventas">
+            <thead>
               <tr>
-                <th className="px-3 py-2 text-left font-medium text-gray-500">Fecha</th>
-                <th className="px-3 py-2 text-left font-medium text-gray-500">Doc.</th>
-                <th className="px-3 py-2 text-left font-medium text-gray-500">Cliente</th>
-                <th className="px-3 py-2 text-right font-medium text-gray-500">Gravada</th>
-                <th className="px-3 py-2 text-right font-medium text-gray-500">Exo/Inaf/Exp</th>
-                <th className="px-3 py-2 text-right font-medium text-gray-500">IGV</th>
-                <th className="px-3 py-2 text-right font-medium text-gray-500">Total</th>
+                <th>Número</th>
+                <th>Fecha</th>
+                <th>Cliente</th>
+                <th className="num">Gravada</th>
+                <th className="num">No gravada</th>
+                <th className="num">IGV</th>
+                <th className="num">Total</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-100">
-              {reporte.filas.map((f) => (
-                <tr key={f.id} className="hover:bg-gray-50">
-                  <td className="px-3 py-2 text-gray-700">{formatearFechaPeru(f.fechaEmision)}</td>
-                  <td className="px-3 py-2">
-                    <Link href={`/dashboard/comprobantes/${f.id}`} className="font-medium text-gray-900 hover:underline">
+            <tbody>
+              {filas.map((f) => (
+                <tr key={f.id}>
+                  <td className="whitespace-nowrap">
+                    <Link href={`/dashboard/comprobantes/${f.id}`} className="enlace cifra">
                       {f.serie}-{f.correlativo}
                     </Link>
                   </td>
-                  <td className="px-3 py-2 text-gray-700">
-                    {f.clienteNumDoc} · {f.clienteRazonSocial}
+                  <td className="cifra whitespace-nowrap">{fecha(f.fechaEmision)}</td>
+                  <td className="min-w-44">
+                    {f.clienteRazonSocial}
+                    {f.clienteTipoDoc !== "-" && (
+                      <span className="cifra block text-xs text-tinta-suave">{f.clienteNumDoc}</span>
+                    )}
                   </td>
-                  <td className="px-3 py-2 text-right text-gray-700">
-                    {f.moneda} {f.opGravadas.toFixed(2)}
-                  </td>
-                  <td className="px-3 py-2 text-right text-gray-700">
-                    {f.moneda} {(f.opExoneradas + f.opInafectas + f.opExportacion).toFixed(2)}
-                  </td>
-                  <td className="px-3 py-2 text-right text-gray-700">
-                    {f.moneda} {f.igv.toFixed(2)}
-                  </td>
-                  <td className="px-3 py-2 text-right font-medium text-gray-900">
-                    {f.moneda} {f.total.toFixed(2)}
-                  </td>
+                  <td className="num">{monto(f.opGravadas, f.moneda)}</td>
+                  <td className="num">{monto(f.opExoneradas + f.opInafectas + f.opExportacion, f.moneda)}</td>
+                  <td className="num">{monto(f.igv, f.moneda)}</td>
+                  <td className="num font-semibold">{monto(f.total, f.moneda)}</td>
                 </tr>
               ))}
-              {reporte.filas.length === 0 && (
-                <tr>
-                  <td colSpan={7} className="px-3 py-6 text-center text-gray-400">
-                    No hay comprobantes aceptados en {MESES[mes - 1]} {anio}.
-                  </td>
-                </tr>
-              )}
             </tbody>
-          </table>
-        </div>
-      </section>
+          </Tabla>
+        )}
+      </Panel>
 
-      {/* Comparador de los 4 regímenes tributarios para RUC 10 */}
-      <section className="rounded-lg border border-gray-200 bg-white p-4">
-        <h2 className="mb-1 text-sm font-semibold text-gray-900">
-          Los 4 Regímenes Tributarios para RUC 10 (UIT {anio}: S/ {UIT_2026.toLocaleString("es-PE")})
-        </h2>
-        <p className="mb-3 text-xs text-gray-500">
-          QubiraFact valida automáticamente los comprobantes permitidos, el IGV y el cálculo tributario según el régimen
-          configurado en tu emisor.
-        </p>
-        <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-gray-200 text-xs">
-            <thead className="bg-gray-50">
-              <tr>
-                <th className="px-3 py-2 text-left font-medium text-gray-500">Régimen</th>
-                <th className="px-3 py-2 text-left font-medium text-gray-500">Tope ingresos</th>
-                <th className="px-3 py-2 text-left font-medium text-gray-500">Comprobantes</th>
-                <th className="px-3 py-2 text-left font-medium text-gray-500">Tributos mensuales</th>
-                <th className="px-3 py-2 text-left font-medium text-gray-500">DJ Anual</th>
+      <Panel titulo="Compara los regímenes" descripcion={`Topes calculados con la UIT 2026: ${monto(UIT_2026)}.`} sinRelleno>
+        <Tabla etiqueta="Comparación de regímenes tributarios">
+          <thead>
+            <tr>
+              <th>Régimen</th>
+              <th>Tope anual</th>
+              <th>Comprobantes</th>
+              <th>Cada mes</th>
+              <th>Cada año</th>
+            </tr>
+          </thead>
+          <tbody>
+            {LISTA_REGIMENES.map((r) => (
+              <tr key={r.codigo} className={r.codigo === emisor.regimenTributario ? "bg-marca-50" : undefined}>
+                <td className="min-w-32 font-semibold">
+                  {r.nombreCorto}
+                  {r.codigo === emisor.regimenTributario && (
+                    <span className="mt-1 block">
+                      <Chip tono="marca">El tuyo</Chip>
+                    </span>
+                  )}
+                </td>
+                <td className="cifra whitespace-nowrap">
+                  {r.topeAnualSoles ? `S/ ${r.topeAnualSoles.toLocaleString("en-US")}` : "Sin límite"}
+                </td>
+                <td className="min-w-40">{r.codigo === "NRUS" ? "Boletas, sus notas y guías" : "Todos"}</td>
+                <td className="min-w-60">{r.resumenTributos}</td>
+                <td className="min-w-60">{r.notaDeclaracionAnual}</td>
               </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100">
-              {LISTA_REGIMENES.map((r) => {
-                const esActual = r.codigo === reporte.emisor.regimenTributario;
-                return (
-                  <tr key={r.codigo} className={esActual ? "bg-gray-50 font-medium" : ""}>
-                    <td className="px-3 py-2 text-gray-900">
-                      {r.nombreCorto} {esActual && <span className="ml-1 rounded bg-gray-900 px-1.5 py-0.5 text-[10px] text-white">Actual</span>}
-                    </td>
-                    <td className="px-3 py-2 text-gray-700">
-                      {r.topeAnualSoles ? `Hasta S/ ${r.topeAnualSoles.toLocaleString("es-PE")}/año` : "Sin límite"}
-                    </td>
-                    <td className="px-3 py-2 text-gray-700">
-                      {r.codigo === "NRUS" ? "Solo Boletas, NC/ND (B) y GRE" : "Facturas, Boletas, NC/ND y GRE"}
-                    </td>
-                    <td className="px-3 py-2 text-gray-700">{r.resumenTributos}</td>
-                    <td className="px-3 py-2 text-gray-700">{r.notaDeclaracionAnual}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </section>
+            ))}
+          </tbody>
+        </Tabla>
+      </Panel>
+    </>
+  );
+}
+
+function Cifra({ etiqueta, nota, children }: { etiqueta: string; nota: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <dt className="text-tinta-suave">{etiqueta}</dt>
+      <dd className="cifra mt-0.5 text-lg font-bold">{children}</dd>
+      <dd className="cifra text-xs text-tinta-suave">{nota}</dd>
+    </div>
+  );
+}
+
+function Tope({
+  titulo,
+  valor,
+  tope,
+  porcentaje,
+  aviso,
+  peligro,
+}: {
+  titulo: string;
+  valor: number;
+  tope: number;
+  porcentaje: number;
+  aviso: number;
+  peligro: number;
+}) {
+  return (
+    <div>
+      <div className="mb-2 flex items-baseline justify-between gap-3">
+        <span className="font-medium">{titulo}</span>
+        <span className="cifra text-[0.8125rem] text-tinta-suave">
+          {monto(valor)} de S/ {tope.toLocaleString("en-US")} ({porcentaje}%)
+        </span>
+      </div>
+      <Medidor etiqueta={`Tope: ${titulo}`} valor={porcentaje} maximo={100} aviso={aviso} peligro={peligro} />
     </div>
   );
 }

@@ -1,100 +1,86 @@
+import type { Metadata } from "next";
+import { ChartColumn } from "lucide-react";
+import { exigirPlataforma } from "@/lib/auth/plataforma";
+import { MESES } from "@/lib/etiquetas";
 import { anioMesPeru } from "@/lib/fechaPeru";
+import { monto } from "@/lib/formato";
+import { leerPeriodo } from "@/lib/periodo";
 import { calcularFacturacionTodosLosTenants } from "@/server/billing/calcularFacturacion";
-import { MarcarFacturadoButton } from "./MarcarFacturadoButton";
+import { FormAccion } from "@/components/formulario";
+import { SelectorPeriodo } from "@/components/SelectorPeriodo";
+import { Chip, Encabezado, Panel, Tabla, Vacio } from "@/components/ui";
+import { marcarFacturadoAction } from "./actions";
+
+export const metadata: Metadata = { title: "Facturación" };
 
 export default async function FacturacionPage({
   searchParams,
 }: {
   searchParams: Promise<{ anio?: string; mes?: string }>;
 }) {
-  const { anio: anioParam, mes: mesParam } = await searchParams;
+  await exigirPlataforma();
   const actual = anioMesPeru(new Date());
-  const anio = Number(anioParam ?? actual.anio);
-  const mes = Number(mesParam ?? actual.mes);
-
+  const { anio, mes } = leerPeriodo(await searchParams, actual);
   const reporte = await calcularFacturacionTodosLosTenants(anio, mes);
 
   return (
-    <div>
-      <div className="mb-6 flex items-center justify-between">
-        <div>
-          <h1 className="text-lg font-semibold text-gray-900">
-            Facturación {mes}/{anio}
-          </h1>
-          <p className="text-sm text-gray-500">Uso de cada tenant contra su plan contratado</p>
-        </div>
-        <form className="flex items-center gap-2 text-sm" method="GET">
-          <input
-            type="number"
-            name="anio"
-            defaultValue={anio}
-            className="w-20 rounded-md border border-gray-300 px-2 py-1 text-gray-900"
-          />
-          <input
-            type="number"
-            name="mes"
-            defaultValue={mes}
-            min={1}
-            max={12}
-            className="w-16 rounded-md border border-gray-300 px-2 py-1 text-gray-900"
-          />
-          <button type="submit" className="rounded-md border border-gray-300 px-3 py-1.5 text-gray-700 hover:bg-gray-50">
-            Ver
-          </button>
-        </form>
-      </div>
+    <>
+      <Encabezado
+        titulo="Facturación"
+        descripcion={`Lo que QUBIRA cobra a cada cliente activo por ${MESES[mes - 1].toLowerCase()} de ${anio}: plan más excedente.`}
+      />
+      <SelectorPeriodo anio={anio} mes={mes} anioActual={actual.anio} />
 
-      <div className="overflow-hidden rounded-lg border border-gray-200 bg-white">
-        <table className="min-w-full divide-y divide-gray-200 text-sm">
-          <thead className="bg-gray-50">
-            <tr>
-              <th className="px-4 py-2 text-left font-medium text-gray-500">Cliente</th>
-              <th className="px-4 py-2 text-left font-medium text-gray-500">Plan</th>
-              <th className="px-4 py-2 text-right font-medium text-gray-500">Emitidos</th>
-              <th className="px-4 py-2 text-right font-medium text-gray-500">Excedente</th>
-              <th className="px-4 py-2 text-right font-medium text-gray-500">Total</th>
-              <th className="px-4 py-2 text-left font-medium text-gray-500">Estado</th>
-              <th className="px-4 py-2" />
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-100">
-            {reporte.map((item) => (
-              <tr key={item.tenantId}>
-                <td className="px-4 py-2 text-gray-900">{item.nombreComercial}</td>
-                <td className="px-4 py-2 text-gray-700">{item.plan?.nombre ?? "—"}</td>
-                <td className="px-4 py-2 text-right text-gray-700">{item.comprobantesEmitidos}</td>
-                <td className="px-4 py-2 text-right text-gray-700">{item.excedente}</td>
-                <td className="px-4 py-2 text-right font-medium text-gray-900">
-                  {item.plan?.moneda ?? "PEN"} {item.montoTotal}
-                </td>
-                <td className="px-4 py-2">
-                  <span
-                    className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${
-                      item.estadoFacturacion === "FACTURADO"
-                        ? "bg-green-100 text-green-700"
-                        : "bg-gray-100 text-gray-700"
-                    }`}
-                  >
-                    {item.estadoFacturacion}
-                  </span>
-                </td>
-                <td className="px-4 py-2 text-right">
-                  {item.estadoFacturacion === "PENDIENTE" && item.comprobantesEmitidos > 0 && (
-                    <MarcarFacturadoButton tenantId={item.tenantId} anio={anio} mes={mes} />
-                  )}
-                </td>
-              </tr>
-            ))}
-            {reporte.length === 0 && (
+      <Panel sinRelleno>
+        {reporte.length === 0 ? (
+          <Vacio icono={<ChartColumn aria-hidden />} titulo="No hay clientes activos" />
+        ) : (
+          <Tabla etiqueta="Facturación por cliente">
+            <thead>
               <tr>
-                <td colSpan={7} className="px-4 py-8 text-center text-gray-400">
-                  Sin tenants activos.
-                </td>
+                <th>Cliente</th>
+                <th>Plan</th>
+                <th className="num">Emitidos</th>
+                <th className="num">Excedente</th>
+                <th className="num">A cobrar</th>
+                <th>Estado</th>
+                <th>
+<span className="sr-only">Acciones</span>
+</th>
               </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-    </div>
+            </thead>
+            <tbody>
+              {reporte.map((item) => (
+                <tr key={item.tenantId}>
+                  <td className="font-semibold">{item.nombreComercial}</td>
+                  <td>{item.plan?.nombre ?? <span className="text-tinta-suave">Sin plan</span>}</td>
+                  <td className="num">
+                    {item.comprobantesEmitidos}
+                    {item.plan && <span className="text-tinta-suave"> de {item.plan.comprobantesIncluidosMes}</span>}
+                  </td>
+                  <td className="num">{item.excedente}</td>
+                  <td className="num font-semibold">{monto(item.montoTotal, item.plan?.moneda)}</td>
+                  <td>
+                    <Chip tono={item.estadoFacturacion === "FACTURADO" ? "ok" : "neutro"}>
+                      {item.estadoFacturacion === "FACTURADO" ? "Facturado" : "Pendiente"}
+                    </Chip>
+                  </td>
+                  <td className="text-right">
+                    {item.estadoFacturacion === "PENDIENTE" && item.comprobantesEmitidos > 0 && (
+                      <FormAccion
+                        accion={marcarFacturadoAction.bind(null, item.tenantId, anio, mes)}
+                        boton="Marcar facturado"
+                        enviando="Guardando…"
+                        claseBoton="btn-secundario btn-chico"
+                      />
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </Tabla>
+        )}
+      </Panel>
+    </>
   );
 }

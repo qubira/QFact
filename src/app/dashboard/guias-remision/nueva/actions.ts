@@ -1,17 +1,14 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { obtenerSesionActual } from "@/lib/auth/sesionActual";
-import { obtenerEmisorActual } from "@/lib/auth/emisorActual";
+import { autorizarEmisor } from "@/lib/auth/permisos";
+import type { EstadoAccion } from "@/lib/estadoAccion";
+import { fechaPeruDesdeIso } from "@/lib/fechaPeru";
+import { mensajeError } from "@/lib/mensajeError";
 import { prisma } from "@/server/db/client";
 import { crearGuiaRemision } from "@/server/guiasRemision/crearGuiaRemision";
-import { firmarGuiaRemision } from "@/server/guiasRemision/firmarGuiaRemision";
-import { enviarGuiaRemision } from "@/server/guiasRemision/enviarGuiaRemision";
+import { emitirGuiaRemision } from "@/server/guiasRemision/emitirGuiaRemision";
 import { TipoComprobante } from "@/generated/prisma/client";
-
-export interface CrearGuiaRemisionState {
-  error?: string;
-}
 
 interface ItemFormulario {
   descripcion: string;
@@ -21,18 +18,11 @@ interface ItemFormulario {
 }
 
 export async function crearGuiaRemisionAction(
-  _prevState: CrearGuiaRemisionState,
+  _prevState: EstadoAccion,
   formData: FormData,
-): Promise<CrearGuiaRemisionState> {
-  const sesion = await obtenerSesionActual();
-  if (!sesion?.tenantId) {
-    return { error: "Sesión inválida" };
-  }
-
-  const emisor = await obtenerEmisorActual(sesion.tenantId);
-  if (!emisor) {
-    return { error: "No hay un emisor registrado para tu cuenta" };
-  }
+): Promise<EstadoAccion> {
+  const { error: rechazo, emisor } = await autorizarEmisor();
+  if (!emisor) return { error: rechazo };
 
   const serie = await prisma.serie.findFirst({
     where: { emisorId: emisor.id, tipoComprobante: TipoComprobante.GUIA_REMISION_REMITENTE, activo: true },
@@ -71,7 +61,7 @@ export async function crearGuiaRemisionAction(
       pesoBrutoTotal: Number(formData.get("pesoBrutoTotal")),
       pesoBrutoUnidadMedida: String(formData.get("pesoBrutoUnidadMedida") ?? "KGM"),
       numeroBultos: formData.get("numeroBultos") ? Number(formData.get("numeroBultos")) : undefined,
-      fechaInicioTraslado: new Date(String(formData.get("fechaInicioTraslado"))),
+      fechaInicioTraslado: fechaPeruDesdeIso(String(formData.get("fechaInicioTraslado"))),
       partida: {
         ubigeo: String(formData.get("partidaUbigeo")),
         direccion: String(formData.get("partidaDireccion")),
@@ -107,14 +97,13 @@ export async function crearGuiaRemisionAction(
     });
     guiaRemisionId = resultado.id;
   } catch (error) {
-    return { error: error instanceof Error ? error.message : "Error al crear la guía" };
+    return { error: mensajeError(error, "No se pudo crear la guía") };
   }
 
   try {
-    await firmarGuiaRemision(guiaRemisionId);
-    await enviarGuiaRemision(guiaRemisionId);
+    await emitirGuiaRemision(guiaRemisionId);
   } catch {
-    redirect(`/dashboard/guias-remision/${guiaRemisionId}`);
+    // El motivo quedó en la bitácora: el detalle de la guía lo muestra.
   }
 
   redirect(`/dashboard/guias-remision/${guiaRemisionId}`);

@@ -1,26 +1,338 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+/* Sistema visual de QubiraFact.
+   Marca: berenjena de maíz morado. Acento: ají amarillo, solo para la acción
+   de emitir y la sección activa. Verde, ámbar, rojo y azul quedan reservados
+   para los estados de SUNAT. */
+@theme {
+  --font-sans: var(--font-figtree), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+
+  --color-marca-50: #faf5fb;
+  --color-marca-100: #f2e7f4;
+  --color-marca-200: #e2cce6;
+  --color-marca-300: #c9a0d1;
+  --color-marca-400: #a86db3;
+  --color-marca-500: #894a95;
+  --color-marca-600: #6f3479;
+  --color-marca-700: #5a2963;
+  --color-marca-800: #43204a;
+  --color-marca-900: #301735;
+  --color-marca-950: #210f25;
+
+  --color-aji-100: #fdefc9;
+  --color-aji-400: #f9c13f;
+  --color-aji-500: #f3ae17;
+
+  --color-lienzo: #f6f4f7;
+  --color-papel: #ffffff;
+  --color-linea: #e7e2e9;
+  --color-linea-fuerte: #cbc2ce;
+  --color-tinta: #241a27;
+  --color-tinta-suave: #64596a;
+
+  --color-ok: #14693f;
+  --color-ok-fondo: #e3f3ea;
+  --color-aviso: #7d4a00;
+  --color-aviso-fondo: #fdf0d3;
+  --color-error: #ab2320;
+  --color-error-fondo: #fce9e7;
+  --color-info: #1d5796;
+  --color-info-fondo: #e6eff9;
+
+  --shadow-panel: 0 1px 2px rgb(48 23 53 / 0.05), 0 4px 16px -8px rgb(48 23 53 / 0.1);
+  --shadow-flotante: 0 12px 40px -8px rgb(33 15 37 / 0.35);
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
+@layer base {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    color-scheme: light;
+  }
+  body {
+    background: var(--color-lienzo);
+    color: var(--color-tinta);
+    font-family: var(--font-sans);
+    font-size: 0.875rem;
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+  button:not(:disabled),
+  select,
+  summary {
+    cursor: pointer;
+  }
+  ::selection {
+    background: var(--color-aji-400);
+    color: var(--color-marca-950);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-marca-500);
+    outline-offset: 2px;
+  }
+  input,
+  select,
+  textarea {
+    accent-color: var(--color-marca-600);
+    caret-color: var(--color-marca-600);
+  }
+  ::placeholder {
+    color: #7b7080;
+    opacity: 1;
+  }
+  * {
+    scrollbar-color: var(--color-linea-fuerte) transparent;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@layer components {
+  .panel {
+    border: 1px solid var(--color-linea);
+    border-radius: 0.75rem;
+    background: var(--color-papel);
+    box-shadow: var(--shadow-panel);
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 2.375rem;
+    padding: 0.4375rem 0.875rem;
+    border: 1px solid transparent;
+    border-radius: 0.5rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.25rem;
+    white-space: nowrap;
+    transition:
+      background-color 150ms ease-out,
+      border-color 150ms ease-out,
+      transform 150ms ease-out;
+  }
+  .btn:active:not(:disabled) {
+    transform: translateY(1px);
+  }
+  .btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+  .btn svg {
+    width: 1rem;
+    height: 1rem;
+    flex: none;
+  }
+  .btn-primario {
+    background: var(--color-marca-600);
+    color: #fff;
+  }
+  .btn-primario:hover:not(:disabled) {
+    background: var(--color-marca-700);
+  }
+  .btn-emitir {
+    background: var(--color-aji-400);
+    color: var(--color-marca-950);
+  }
+  .btn-emitir:hover:not(:disabled) {
+    background: var(--color-aji-500);
+  }
+  .btn-secundario {
+    border-color: var(--color-linea-fuerte);
+    background: var(--color-papel);
+    color: var(--color-tinta);
+  }
+  .btn-secundario:hover:not(:disabled) {
+    border-color: var(--color-marca-300);
+    background: var(--color-marca-50);
+  }
+  .btn-sutil {
+    color: var(--color-marca-700);
+  }
+  .btn-sutil:hover:not(:disabled) {
+    background: var(--color-marca-100);
+  }
+  .btn-peligro {
+    border-color: #e7b3b0;
+    background: var(--color-papel);
+    color: var(--color-error);
+  }
+  .btn-peligro:hover:not(:disabled) {
+    background: var(--color-error-fondo);
+  }
+  .btn-peligro-lleno {
+    background: var(--color-error);
+    color: #fff;
+  }
+  .btn-peligro-lleno:hover:not(:disabled) {
+    background: #8c1a18;
+  }
+  .btn-chico {
+    min-height: 2rem;
+    padding: 0.25rem 0.625rem;
+    font-size: 0.8125rem;
+  }
+
+  .etiqueta {
+    display: block;
+    margin-bottom: 0.375rem;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--color-tinta);
+  }
+  .ayuda {
+    display: block;
+    margin-top: 0.375rem;
+    font-size: 0.75rem;
+    line-height: 1.1rem;
+    color: var(--color-tinta-suave);
+  }
+  .control {
+    width: 100%;
+    min-height: 2.375rem;
+    padding: 0.4375rem 0.75rem;
+    border: 1px solid var(--color-linea-fuerte);
+    border-radius: 0.5rem;
+    background-color: var(--color-papel);
+    color: var(--color-tinta);
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    transition: border-color 150ms ease-out;
+  }
+  .control:hover:not(:disabled) {
+    border-color: var(--color-marca-300);
+  }
+  .control:focus {
+    border-color: var(--color-marca-500);
+    outline: 2px solid var(--color-marca-200);
+    outline-offset: 0;
+  }
+  .control:disabled {
+    background-color: var(--color-lienzo);
+    color: var(--color-tinta-suave);
+  }
+  select.control {
+    appearance: none;
+    padding-right: 2.25rem;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%2364596a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' viewBox='0 0 24 24'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-position: right 0.7rem center;
+    background-repeat: no-repeat;
+    text-overflow: ellipsis;
+  }
+  input[type="file"].control {
+    padding: 0.25rem;
+  }
+  input[type="file"].control::file-selector-button {
+    margin-right: 0.75rem;
+    padding: 0.3125rem 0.75rem;
+    border: 0;
+    border-radius: 0.375rem;
+    background: var(--color-marca-100);
+    color: var(--color-marca-700);
+    font-weight: 600;
+    cursor: pointer;
+  }
+  input[type="number"].control,
+  .cifra {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabla {
+    width: 100%;
+    border-collapse: collapse;
+    text-align: left;
+  }
+  .tabla th {
+    padding: 0.625rem 1rem;
+    border-bottom: 1px solid var(--color-linea);
+    background: var(--color-marca-50);
+    font-size: 0.75rem;
+    font-weight: 600;
+    white-space: nowrap;
+    color: var(--color-tinta-suave);
+  }
+  .tabla td {
+    padding: 0.75rem 1rem;
+    border-bottom: 1px solid var(--color-linea);
+    vertical-align: middle;
+  }
+  .tabla tbody tr:last-child td {
+    border-bottom: 0;
+  }
+  .tabla tbody tr {
+    transition: background-color 120ms ease-out;
+  }
+  .tabla tbody tr:hover {
+    background: var(--color-marca-50);
+  }
+  .tabla .num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .enlace {
+    font-weight: 600;
+    color: var(--color-marca-600);
+    text-underline-offset: 3px;
+  }
+  .enlace:hover {
+    text-decoration: underline;
+  }
+
+  dialog.modal {
+    width: min(28rem, calc(100vw - 2rem));
+    margin: auto;
+    padding: 1.5rem;
+    border: 0;
+    border-radius: 0.875rem;
+    background: var(--color-papel);
+    color: var(--color-tinta);
+    text-align: left;
+    white-space: normal;
+    box-shadow: var(--shadow-flotante);
+  }
+  dialog.modal::backdrop,
+  dialog.cajon::backdrop {
+    background: rgb(33 15 37 / 0.5);
+  }
+  dialog.cajon {
+    width: 17rem;
+    max-width: 85vw;
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: var(--color-marca-900);
+  }
+  dialog[open] {
+    animation: aparecer 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  dialog.cajon[open] {
+    animation-name: deslizar;
+  }
+}
+
+@keyframes aparecer {
+  from {
+    opacity: 0.4;
+    transform: translateY(8px);
+  }
+}
+@keyframes deslizar {
+  from {
+    transform: translateX(-100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

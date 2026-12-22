@@ -1,76 +1,95 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { Plus, Truck } from "lucide-react";
 import { obtenerSesionActual } from "@/lib/auth/sesionActual";
 import { obtenerEmisorActual } from "@/lib/auth/emisorActual";
+import { puedeEscribir } from "@/lib/auth/permisos";
+import { documentoIdentidad } from "@/lib/etiquetas";
+import { fecha } from "@/lib/formato";
 import { listarGuiasRemision } from "@/server/guiasRemision/listar";
-import { formatearFechaPeru } from "@/lib/fechaPeru";
-import { EstadoBadge } from "../EstadoBadge";
+import { tieneCredencialApiGre } from "@/server/tenants/emisores";
+import { Aviso, Encabezado, EstadoChip, Panel, SinEmisor, Tabla, Vacio } from "@/components/ui";
+
+export const metadata: Metadata = { title: "Guías de remisión" };
 
 export default async function GuiasRemisionPage() {
   const sesion = await obtenerSesionActual();
   if (!sesion?.tenantId) {
     redirect("/login");
   }
-
   const emisor = await obtenerEmisorActual(sesion.tenantId);
-  if (!emisor) {
-    return <p className="text-sm text-gray-600">Todavía no hay un emisor registrado para tu cuenta.</p>;
-  }
+  if (!emisor) return <SinEmisor />;
 
-  const guias = await listarGuiasRemision(emisor.id);
+  const [guias, tieneApi] = await Promise.all([listarGuiasRemision(emisor.id), tieneCredencialApiGre(emisor.id)]);
+  const nueva = puedeEscribir(sesion.rol) && (
+    <Link href="/dashboard/guias-remision/nueva" className="btn btn-primario">
+      <Plus aria-hidden />
+      Nueva guía
+    </Link>
+  );
 
   return (
-    <div>
-      <div className="mb-6 flex items-center justify-between">
-        <div>
-          <h1 className="text-lg font-semibold text-gray-900">Guías de Remisión</h1>
-          <p className="text-sm text-gray-500">
-            {emisor.razonSocial} — RUC {emisor.ruc}
-          </p>
-        </div>
-        <Link
-          href="/dashboard/guias-remision/nueva"
-          className="rounded-md bg-gray-900 px-3 py-2 text-sm font-medium text-white"
+    <>
+      <Encabezado
+        titulo="Guías de remisión"
+        descripcion="Sustentan el traslado de tus bienes. Se muestran las 50 más recientes."
+        acciones={guias.length > 0 && nueva}
+      />
+      {!tieneApi && (
+        <Aviso
+          tono="aviso"
+          titulo="Falta la API de guías de SUNAT"
+          accion={
+            <Link href="/dashboard/emisor#api-guias" className="btn btn-secundario btn-chico">
+              Configurar
+            </Link>
+          }
         >
-          + Nueva Guía
-        </Link>
-      </div>
-
-      <div className="overflow-hidden rounded-lg border border-gray-200 bg-white">
-        <table className="min-w-full divide-y divide-gray-200 text-sm">
-          <thead className="bg-gray-50">
-            <tr>
-              <th className="px-4 py-2 text-left font-medium text-gray-500">Guía</th>
-              <th className="px-4 py-2 text-left font-medium text-gray-500">Destinatario</th>
-              <th className="px-4 py-2 text-left font-medium text-gray-500">Fecha</th>
-              <th className="px-4 py-2 text-left font-medium text-gray-500">Estado</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-100">
-            {guias.map((g) => (
-              <tr key={g.id} className="hover:bg-gray-50">
-                <td className="px-4 py-2">
-                  <Link href={`/dashboard/guias-remision/${g.id}`} className="font-medium text-gray-900 hover:underline">
-                    {g.serie}-{g.correlativo}
-                  </Link>
-                </td>
-                <td className="px-4 py-2 text-gray-700">{g.destinatarioRazonSocial}</td>
-                <td className="px-4 py-2 text-gray-700">{formatearFechaPeru(g.fechaEmision)}</td>
-                <td className="px-4 py-2">
-                  <EstadoBadge estado={g.estado} />
-                </td>
-              </tr>
-            ))}
-            {guias.length === 0 && (
+          Las guías usan credenciales distintas a la clave SOL. Sin ellas no se pueden enviar.
+        </Aviso>
+      )}
+      <Panel sinRelleno>
+        {guias.length === 0 ? (
+          <Vacio icono={<Truck aria-hidden />} titulo="Todavía no emites guías" accion={nueva}>
+            Crea una antes de que la mercadería salga de tu local.
+          </Vacio>
+        ) : (
+          <Tabla etiqueta="Guías de remisión">
+            <thead>
               <tr>
-                <td colSpan={4} className="px-4 py-8 text-center text-gray-400">
-                  Todavía no hay guías de remisión.
-                </td>
+                <th>Número</th>
+                <th>Destinatario</th>
+                <th>Llegada</th>
+                <th>Traslado</th>
+                <th>Estado</th>
               </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-    </div>
+            </thead>
+            <tbody>
+              {guias.map((guia) => (
+                <tr key={guia.id}>
+                  <td className="whitespace-nowrap">
+                    <Link href={`/dashboard/guias-remision/${guia.id}`} className="enlace cifra">
+                      {guia.serie}-{guia.correlativo}
+                    </Link>
+                  </td>
+                  <td className="min-w-44">
+                    {guia.destinatarioRazonSocial}
+                    <span className="cifra block text-xs text-tinta-suave">
+                      {documentoIdentidad(guia.destinatarioTipoDoc, guia.destinatarioNumDoc)}
+                    </span>
+                  </td>
+                  <td className="min-w-44">{guia.llegadaDireccion}</td>
+                  <td className="cifra whitespace-nowrap">{fecha(guia.fechaInicioTraslado)}</td>
+                  <td>
+                    <EstadoChip estado={guia.estado} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </Tabla>
+        )}
+      </Panel>
+    </>
   );
 }

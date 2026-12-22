@@ -3,6 +3,9 @@ import forge from "node-forge";
 export interface CertificadoParseado {
   privateKeyPem: string;
   certificatePem: string;
+  emisor: string;
+  validoDesde: Date;
+  validoHasta: Date;
 }
 
 // Extrae la clave privada y el certificado de un .pfx (PKCS#12) en memoria.
@@ -35,5 +38,10 @@ export function parsearPfx(pfxBuffer: Buffer, password: string): CertificadoPars
   return {
     privateKeyPem: forge.pki.privateKeyToPem(keyBag.key),
     certificatePem: forge.pki.certificateToPem(certBag.cert),
+    emisor: String(
+      certBag.cert.issuer.getField("O")?.value ?? certBag.cert.issuer.getField("CN")?.value ?? "",
+    ),
+    validoDesde: certBag.cert.validity.notBefore,
+    validoHasta: certBag.cert.validity.notAfter,
   };
 }

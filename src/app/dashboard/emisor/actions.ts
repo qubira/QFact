@@ -1,8 +1,9 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { obtenerSesionActual } from "@/lib/auth/sesionActual";
-import { obtenerEmisorActual } from "@/lib/auth/emisorActual";
+import { autorizarEmisor } from "@/lib/auth/permisos";
+import type { EstadoAccion } from "@/lib/estadoAccion";
+import { mensajeError } from "@/lib/mensajeError";
 import { registrarCertificado } from "@/server/tenants/certificados";
 import {
   actualizarDatosEmisor,
@@ -13,24 +14,12 @@ import {
 } from "@/server/tenants/emisores";
 import { RegimenTributario, TipoComprobante } from "@/generated/prisma/client";
 
-export interface ActualizarEmisorState {
-  error?: string;
-  ok?: boolean;
-}
-
 export async function actualizarDatosEmisorAction(
-  _prevState: ActualizarEmisorState,
+  _previo: EstadoAccion,
   formData: FormData,
-): Promise<ActualizarEmisorState> {
-  const sesion = await obtenerSesionActual();
-  if (!sesion?.tenantId) {
-    return { error: "Sesión inválida" };
-  }
-
-  const emisor = await obtenerEmisorActual(sesion.tenantId);
-  if (!emisor) {
-    return { error: "No hay un emisor registrado para tu cuenta" };
-  }
+): Promise<EstadoAccion> {
+  const { error: rechazo, sesion, emisor } = await autorizarEmisor();
+  if (!emisor) return { error: rechazo };
 
   const razonSocial = String(formData.get("razonSocial") ?? "").trim();
   const nombreComercial = String(formData.get("nombreComercial") ?? "").trim() || null;
@@ -66,34 +55,22 @@ export async function actualizarDatosEmisorAction(
       sesion.email,
     );
   } catch (error) {
-    return { error: error instanceof Error ? error.message : "No se pudieron actualizar los datos del emisor" };
+    return { error: mensajeError(error, "No se pudieron actualizar los datos del emisor") };
   }
 
   revalidatePath("/dashboard/emisor");
   revalidatePath("/dashboard");
   revalidatePath("/dashboard/tributos");
   revalidatePath("/dashboard/comprobantes/nuevo");
-  return { ok: true };
-}
-
-export interface SubirCertificadoState {
-  error?: string;
-  ok?: boolean;
+  return { ok: "Datos guardados." };
 }
 
 export async function subirCertificadoAction(
-  _prevState: SubirCertificadoState,
+  _previo: EstadoAccion,
   formData: FormData,
-): Promise<SubirCertificadoState> {
-  const sesion = await obtenerSesionActual();
-  if (!sesion?.tenantId) {
-    return { error: "Sesión inválida" };
-  }
-
-  const emisor = await obtenerEmisorActual(sesion.tenantId);
-  if (!emisor) {
-    return { error: "No hay un emisor registrado para tu cuenta" };
-  }
+): Promise<EstadoAccion> {
+  const { error: rechazo, emisor } = await autorizarEmisor();
+  if (!emisor) return { error: rechazo };
 
   const archivo = formData.get("pfx");
   if (!(archivo instanceof File) || archivo.size === 0) {
@@ -101,12 +78,8 @@ export async function subirCertificadoAction(
   }
 
   const password = String(formData.get("password") ?? "");
-  const entidadCertificadora = String(formData.get("entidadCertificadora") ?? "").trim();
-  const fechaEmisionTexto = String(formData.get("fechaEmision") ?? "");
-  const fechaVencimientoTexto = String(formData.get("fechaVencimiento") ?? "");
-
-  if (!password || !entidadCertificadora || !fechaEmisionTexto || !fechaVencimientoTexto) {
-    return { error: "Completa todos los campos" };
+  if (!password) {
+    return { error: "Escribe la contraseña del certificado" };
   }
 
   try {
@@ -115,36 +88,21 @@ export async function subirCertificadoAction(
       emisorId: emisor.id,
       pfx: buffer,
       password,
-      entidadCertificadora,
-      fechaEmision: new Date(fechaEmisionTexto),
-      fechaVencimiento: new Date(fechaVencimientoTexto),
     });
   } catch (error) {
-    return { error: error instanceof Error ? error.message : "Error al registrar el certificado" };
+    return { error: mensajeError(error, "No se pudo leer el certificado. Revisa el archivo y la contraseña.") };
   }
 
   revalidatePath("/dashboard/emisor");
-  return { ok: true };
-}
-
-export interface RegistrarCredencialSolState {
-  error?: string;
-  ok?: boolean;
+  return { ok: "Certificado cargado." };
 }
 
 export async function registrarCredencialSolAction(
-  _prevState: RegistrarCredencialSolState,
+  _previo: EstadoAccion,
   formData: FormData,
-): Promise<RegistrarCredencialSolState> {
-  const sesion = await obtenerSesionActual();
-  if (!sesion?.tenantId) {
-    return { error: "Sesión inválida" };
-  }
-
-  const emisor = await obtenerEmisorActual(sesion.tenantId);
-  if (!emisor) {
-    return { error: "No hay un emisor registrado para tu cuenta" };
-  }
+): Promise<EstadoAccion> {
+  const { error: rechazo, emisor } = await autorizarEmisor();
+  if (!emisor) return { error: rechazo };
 
   const usuarioSol = String(formData.get("usuarioSol") ?? "").trim();
   const claveSol = String(formData.get("claveSol") ?? "");
@@ -156,24 +114,12 @@ export async function registrarCredencialSolAction(
   await registrarCredencialSol(emisor.id, usuarioSol, claveSol);
 
   revalidatePath("/dashboard/emisor");
-  return { ok: true };
+  return { ok: "Credenciales SOL guardadas." };
 }
 
-export interface CrearSerieState {
-  error?: string;
-  ok?: boolean;
-}
-
-export async function crearSerieAction(_prevState: CrearSerieState, formData: FormData): Promise<CrearSerieState> {
-  const sesion = await obtenerSesionActual();
-  if (!sesion?.tenantId) {
-    return { error: "Sesión inválida" };
-  }
-
-  const emisor = await obtenerEmisorActual(sesion.tenantId);
-  if (!emisor) {
-    return { error: "No hay un emisor registrado para tu cuenta" };
-  }
+export async function crearSerieAction(_previo: EstadoAccion, formData: FormData): Promise<EstadoAccion> {
+  const { error: rechazo, emisor } = await autorizarEmisor();
+  if (!emisor) return { error: rechazo };
 
   const tipoComprobante = String(formData.get("tipoComprobante") ?? "") as TipoComprobante;
   const serie = String(formData.get("serie") ?? "").trim().toUpperCase();
@@ -189,49 +135,33 @@ export async function crearSerieAction(_prevState: CrearSerieState, formData: Fo
       error:
         error instanceof Error && error.message.includes("Unique constraint")
           ? "Ya existe esa serie para ese tipo de comprobante"
-          : error instanceof Error
-            ? error.message
-            : "No se pudo crear la serie",
+          : mensajeError(error, "No se pudo crear la serie"),
     };
   }
 
   revalidatePath("/dashboard/emisor");
-  return { ok: true };
+  return { ok: "Serie creada." };
 }
 
-export async function alternarSerieActivaAction(id: string, activo: boolean): Promise<void> {
-  const sesion = await obtenerSesionActual();
-  if (!sesion?.tenantId) {
-    throw new Error("Sesión inválida");
-  }
+export async function alternarSerieActivaAction(id: string, activo: boolean): Promise<EstadoAccion> {
+  const { error: rechazo, emisor } = await autorizarEmisor();
+  if (!emisor) return { error: rechazo };
 
-  const emisor = await obtenerEmisorActual(sesion.tenantId);
-  if (!emisor) {
-    throw new Error("No hay un emisor registrado para tu cuenta");
+  try {
+    await alternarSerieActiva(id, emisor.id, activo);
+  } catch (error) {
+    return { error: mensajeError(error, "No se pudo actualizar la serie") };
   }
-
-  await alternarSerieActiva(id, emisor.id, activo);
   revalidatePath("/dashboard/emisor");
-}
-
-export interface RegistrarCredencialApiGreState {
-  error?: string;
-  ok?: boolean;
+  return {};
 }
 
 export async function registrarCredencialApiGreAction(
-  _prevState: RegistrarCredencialApiGreState,
+  _previo: EstadoAccion,
   formData: FormData,
-): Promise<RegistrarCredencialApiGreState> {
-  const sesion = await obtenerSesionActual();
-  if (!sesion?.tenantId) {
-    return { error: "Sesión inválida" };
-  }
-
-  const emisor = await obtenerEmisorActual(sesion.tenantId);
-  if (!emisor) {
-    return { error: "No hay un emisor registrado para tu cuenta" };
-  }
+): Promise<EstadoAccion> {
+  const { error: rechazo, emisor } = await autorizarEmisor();
+  if (!emisor) return { error: rechazo };
 
   const clientId = String(formData.get("clientId") ?? "").trim();
   const clientSecret = String(formData.get("clientSecret") ?? "");
@@ -243,14 +173,9 @@ export async function registrarCredencialApiGreAction(
   try {
     await registrarCredencialApiGre(emisor.id, clientId, clientSecret);
   } catch (error) {
-    return {
-      error:
-        error instanceof Error
-          ? error.message
-          : "No se pudo guardar — primero hay que cargar las credenciales SOL (usuario/clave)",
-    };
+    return { error: mensajeError(error, "No se pudieron guardar las credenciales") };
   }
 
   revalidatePath("/dashboard/emisor");
-  return { ok: true };
+  return { ok: "Credenciales de API guardadas." };
 }

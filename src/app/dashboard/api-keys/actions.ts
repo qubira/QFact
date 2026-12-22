@@ -1,50 +1,34 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { obtenerSesionActual } from "@/lib/auth/sesionActual";
-import { obtenerEmisorActual } from "@/lib/auth/emisorActual";
+import { autorizarEmisor } from "@/lib/auth/permisos";
+import type { EstadoAccion } from "@/lib/estadoAccion";
+import { mensajeError } from "@/lib/mensajeError";
 import { crearApiKey, revocarApiKey } from "@/server/tenants/apiKeys";
 
-export interface CrearApiKeyState {
-  error?: string;
-  claveTextoPlano?: string;
-}
-
-export async function crearApiKeyAction(
-  _prevState: CrearApiKeyState,
-  formData: FormData,
-): Promise<CrearApiKeyState> {
-  const sesion = await obtenerSesionActual();
-  if (!sesion?.tenantId) {
-    return { error: "Sesión inválida" };
-  }
-
-  const emisor = await obtenerEmisorActual(sesion.tenantId);
-  if (!emisor) {
-    return { error: "No hay un emisor registrado para tu cuenta" };
-  }
+export async function crearApiKeyAction(_previo: EstadoAccion, formData: FormData): Promise<EstadoAccion> {
+  const { error, emisor } = await autorizarEmisor();
+  if (!emisor) return { error };
 
   const nombre = String(formData.get("nombre") ?? "").trim();
   if (!nombre) {
-    return { error: "Ponle un nombre a la API key (ej. \"Integración ERP\")" };
+    return { error: 'Ponle un nombre a la API key (ej. "Integración ERP")' };
   }
 
   const { claveTextoPlano } = await crearApiKey(emisor.id, nombre);
   revalidatePath("/dashboard/api-keys");
-  return { claveTextoPlano };
+  return { secreto: { titulo: `API key de ${nombre}`, valor: claveTextoPlano } };
 }
 
-export async function revocarApiKeyAction(id: string): Promise<void> {
-  const sesion = await obtenerSesionActual();
-  if (!sesion?.tenantId) {
-    throw new Error("Sesión inválida");
-  }
+export async function revocarApiKeyAction(id: string): Promise<EstadoAccion> {
+  const { error, emisor } = await autorizarEmisor();
+  if (!emisor) return { error };
 
-  const emisor = await obtenerEmisorActual(sesion.tenantId);
-  if (!emisor) {
-    throw new Error("No hay un emisor registrado para tu cuenta");
+  try {
+    await revocarApiKey(id, emisor.id);
+  } catch (causa) {
+    return { error: mensajeError(causa, "No se pudo revocar la API key") };
   }
-
-  await revocarApiKey(id, emisor.id);
   revalidatePath("/dashboard/api-keys");
+  return {};
 }

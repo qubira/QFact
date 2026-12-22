@@ -64,6 +64,16 @@ describe("calcularTotales", () => {
     expect(resultado.igv.toString()).toBe("18");
   });
 
+  it("el subtotal es la suma de los importes de línea ya redondeados", () => {
+    // 0.5 * 0.01 = 0.005 → 0.01 por línea; sin redondear antes, la suma daba 0.01 en vez de 0.02
+    const resultado = calcularTotales([
+      item({ numeroItem: 1, cantidad: 0.5, valorUnitario: 0.01, tipoAfectacionIgv: "20" }),
+      item({ numeroItem: 2, cantidad: 0.5, valorUnitario: 0.01, tipoAfectacionIgv: "20" }),
+    ]);
+    const lineas = resultado.items.reduce((acc, i) => acc + Number(i.totalItem), 0);
+    expect(Number(resultado.subtotal)).toBeCloseTo(lineas, 10);
+  });
+
   it("usa la tasa oficial de IGV vigente (18%)", () => {
     expect(IGV_RATE.toString()).toBe("0.18");
   });

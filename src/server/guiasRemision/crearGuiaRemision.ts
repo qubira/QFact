@@ -1,19 +1,19 @@
 import { z } from "zod";
 import { prisma } from "@/server/db/client";
 import { EstadoComprobante, Prisma, TipoComprobante } from "@/generated/prisma/client";
-import { SerieNoEncontradaError, TenantSuspendidoError } from "@/server/errors";
+import { DocumentoRelacionadoInvalidoError, SerieNoEncontradaError, TenantSuspendidoError } from "@/server/errors";
 import { esTransportePublico } from "@/server/sunat/catalogs/catalogo18";
 
 const direccionSchema = z.object({
-  ubigeo: z.string().min(1),
-  direccion: z.string().min(1),
+  ubigeo: z.string().regex(/^\d{6}$/, "El ubigeo de partida y de llegada debe tener 6 dígitos"),
+  direccion: z.string().trim().min(1, "Completa las direcciones de partida y de llegada"),
 });
 
 const itemSchema = z.object({
   codigoProducto: z.string().optional(),
-  descripcion: z.string().min(1),
-  unidadMedida: z.string().min(1),
-  cantidad: z.number().positive(),
+  descripcion: z.string().trim().min(1, "Cada bien necesita una descripción"),
+  unidadMedida: z.string().min(1, "Cada bien necesita una unidad de medida"),
+  cantidad: z.number("La cantidad de cada bien debe ser un número").positive("La cantidad de cada bien debe ser mayor a 0"),
 });
 
 // Mismo criterio que crearComprobante.ts: RUC (6) 11 dígitos, DNI (1) 8
@@ -33,14 +33,22 @@ export const crearGuiaRemisionSchema = z
     motivoTraslado: z.string().min(1),
     motivoTrasladoDescripcion: z.string().optional(),
     modalidadTraslado: z.string().min(1),
-    pesoBrutoTotal: z.number().positive(),
+    pesoBrutoTotal: z.number("Indica el peso bruto total").positive("El peso bruto debe ser mayor a 0"),
     pesoBrutoUnidadMedida: z.string().default("KGM"),
     numeroBultos: z.number().int().positive().optional(),
-    fechaInicioTraslado: z.date(),
+    fechaInicioTraslado: z.date("La fecha de inicio de traslado no es válida"),
     partida: direccionSchema,
     llegada: direccionSchema,
     transportista: z.object({ tipoDoc: z.string().min(1), numDoc: z.string().min(1), razonSocial: z.string().min(1) }).optional(),
-    vehiculo: z.object({ placa: z.string().min(1) }).optional(),
+    vehiculo: z
+      .object({
+        // SUNAT solo admite letras mayúsculas y números: "abc-123" se envía como "ABC123".
+        placa: z
+          .string()
+          .transform((placa) => placa.toUpperCase().replace(/[^A-Z0-9]/g, ""))
+          .pipe(z.string().regex(/^[A-Z0-9]{6,8}$/, "La placa debe tener entre 6 y 8 letras o números")),
+      })
+      .optional(),
     conductor: z.object({ tipoDoc: z.string().min(1), numDoc: z.string().min(1), nombres: z.string().min(1) }).optional(),
     documentoRelacionadoId: z.string().optional(),
     items: z.array(itemSchema).min(1),
@@ -84,7 +92,7 @@ async function crearGuiaRemisionEnTransaccion(
   if (data.documentoRelacionadoId) {
     const referenciado = await tx.comprobante.findUnique({ where: { id: data.documentoRelacionadoId } });
     if (!referenciado || referenciado.emisorId !== data.emisorId) {
-      throw new Error("El documento relacionado no existe o no es de este emisor");
+      throw new DocumentoRelacionadoInvalidoError();
     }
   }
 

@@ -1,68 +1,100 @@
+import type { Metadata } from "next";
+import { Layers } from "lucide-react";
+import { exigirPlataforma } from "@/lib/auth/plataforma";
+import { monto } from "@/lib/formato";
 import { listarPlanes } from "@/server/billing/planes";
-import { CrearPlanForm } from "./CrearPlanForm";
-import { TogglePlanActivoButton } from "./TogglePlanActivoButton";
+import { FormAccion } from "@/components/formulario";
+import { Campo, Chip, Encabezado, Panel, Tabla, Vacio } from "@/components/ui";
+import { alternarPlanActivoAction, crearPlanAction } from "./actions";
+
+export const metadata: Metadata = { title: "Planes" };
 
 export default async function PlanesAdminPage() {
+  await exigirPlataforma();
   const planes = await listarPlanes();
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-lg font-semibold text-gray-900">Planes</h1>
-        <p className="text-sm text-gray-500">Planes que se pueden asignar a un tenant en /admin/tenants</p>
-      </div>
+    <>
+      <Encabezado titulo="Planes" descripcion="Lo que puedes asignar a cada cliente desde Clientes." />
 
-      <div className="rounded-lg border border-gray-200 bg-white p-4">
-        <CrearPlanForm />
-      </div>
+      <Panel titulo="Crear plan">
+        <FormAccion
+          accion={crearPlanAction}
+          boton="Crear plan"
+          enviando="Creando…"
+          className="grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-3"
+          limpiar
+        >
+          <Campo etiqueta="Nombre">
+            <input name="nombre" required placeholder="Ej. Básico" className="control" />
+          </Campo>
+          <Campo etiqueta="Comprobantes incluidos al mes">
+            <input name="comprobantesIncluidosMes" type="number" min={0} step={1} required className="control" />
+          </Campo>
+          <Campo etiqueta="Moneda">
+            <select name="moneda" defaultValue="PEN" className="control">
+              <option value="PEN">Soles (S/)</option>
+              <option value="USD">Dólares (US$)</option>
+            </select>
+          </Campo>
+          <Campo etiqueta="Precio mensual">
+            <input name="precio" type="number" step="0.01" min={0} required className="control" />
+          </Campo>
+          <Campo etiqueta="Precio por comprobante extra">
+            <input
+              name="precioExcedente"
+              type="number"
+              step="0.01"
+              min={0}
+              defaultValue={0}
+              required
+              className="control"
+            />
+          </Campo>
+        </FormAccion>
+      </Panel>
 
-      <div className="overflow-hidden rounded-lg border border-gray-200 bg-white">
-        <table className="min-w-full divide-y divide-gray-200 text-sm">
-          <thead className="bg-gray-50">
-            <tr>
-              <th className="px-4 py-2 text-left font-medium text-gray-500">Nombre</th>
-              <th className="px-4 py-2 text-right font-medium text-gray-500">Incluidos/mes</th>
-              <th className="px-4 py-2 text-right font-medium text-gray-500">Precio</th>
-              <th className="px-4 py-2 text-right font-medium text-gray-500">Excedente</th>
-              <th className="px-4 py-2 text-left font-medium text-gray-500">Estado</th>
-              <th className="px-4 py-2" />
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-100">
-            {planes.map((plan) => (
-              <tr key={plan.id}>
-                <td className="px-4 py-2 text-gray-900">{plan.nombre}</td>
-                <td className="px-4 py-2 text-right text-gray-700">{plan.comprobantesIncluidosMes}</td>
-                <td className="px-4 py-2 text-right text-gray-700">
-                  {plan.moneda} {plan.precio.toFixed(2)}
-                </td>
-                <td className="px-4 py-2 text-right text-gray-700">
-                  {plan.moneda} {plan.precioExcedente.toFixed(2)}
-                </td>
-                <td className="px-4 py-2">
-                  <span
-                    className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${
-                      plan.activo ? "bg-green-100 text-green-700" : "bg-gray-100 text-gray-500"
-                    }`}
-                  >
-                    {plan.activo ? "ACTIVO" : "INACTIVO"}
-                  </span>
-                </td>
-                <td className="px-4 py-2 text-right">
-                  <TogglePlanActivoButton id={plan.id} activo={plan.activo} />
-                </td>
-              </tr>
-            ))}
-            {planes.length === 0 && (
+      <Panel sinRelleno>
+        {planes.length === 0 ? (
+          <Vacio icono={<Layers aria-hidden />} titulo="Todavía no hay planes" />
+        ) : (
+          <Tabla etiqueta="Planes">
+            <thead>
               <tr>
-                <td colSpan={6} className="px-4 py-8 text-center text-gray-400">
-                  Todavía no hay planes creados.
-                </td>
+                <th>Plan</th>
+                <th className="num">Incluye al mes</th>
+                <th className="num">Precio</th>
+                <th className="num">Comprobante extra</th>
+                <th>Estado</th>
+                <th>
+<span className="sr-only">Acciones</span>
+</th>
               </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-    </div>
+            </thead>
+            <tbody>
+              {planes.map((plan) => (
+                <tr key={plan.id}>
+                  <td className="font-semibold">{plan.nombre}</td>
+                  <td className="num">{plan.comprobantesIncluidosMes}</td>
+                  <td className="num">{monto(plan.precio, plan.moneda)}</td>
+                  <td className="num">{monto(plan.precioExcedente, plan.moneda)}</td>
+                  <td>
+                    <Chip tono={plan.activo ? "ok" : "neutro"}>{plan.activo ? "Activo" : "Inactivo"}</Chip>
+                  </td>
+                  <td className="text-right">
+                    <FormAccion
+                      accion={alternarPlanActivoAction.bind(null, plan.id, !plan.activo)}
+                      boton={plan.activo ? "Desactivar" : "Activar"}
+                      enviando="Guardando…"
+                      claseBoton="btn-sutil btn-chico"
+                    />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </Tabla>
+        )}
+      </Panel>
+    </>
   );
 }

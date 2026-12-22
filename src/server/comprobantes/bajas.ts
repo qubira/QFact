@@ -208,7 +208,21 @@ export async function consultarEstadoComunicacionBaja(bajaId: string) {
   const respuesta = await client.getStatus(baja.ticket);
 
   if (!respuesta.cdrXml) {
-    return baja;
+    // "98" (o "0098") = en proceso. Cualquier otro código sin CDR es un error
+    // definitivo: si no se registra, la baja queda ENVIADA para siempre y
+    // bloquea un nuevo intento.
+    const codigo = Number(respuesta.statusCode);
+    if (!respuesta.statusCode || Number.isNaN(codigo) || codigo === 98 || codigo === 0) {
+      return baja;
+    }
+    return prisma.comunicacionBaja.update({
+      where: { id: baja.id },
+      data: {
+        estado: EstadoComprobante.RECHAZADO,
+        cdrCodigoRespuesta: respuesta.statusCode,
+        cdrDescripcion: respuesta.statusMessage ?? "SUNAT no pudo procesar la comunicación de baja.",
+      },
+    });
   }
 
   const cdr = parsearCdr(respuesta.cdrXml);

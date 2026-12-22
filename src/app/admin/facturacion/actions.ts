@@ -1,15 +1,19 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { obtenerSesionActual } from "@/lib/auth/sesionActual";
+import { sesionPlataforma, SOLO_PLATAFORMA } from "@/lib/auth/plataforma";
+import type { EstadoAccion } from "@/lib/estadoAccion";
+import { mensajeError } from "@/lib/mensajeError";
 import { marcarUsoFacturado } from "@/server/billing/calcularFacturacion";
 
-export async function marcarFacturadoAction(tenantId: string, anio: number, mes: number): Promise<void> {
-  const sesion = await obtenerSesionActual();
-  if (sesion?.rol !== "PLATFORM_ADMIN") {
-    throw new Error("No autorizado");
-  }
+export async function marcarFacturadoAction(tenantId: string, anio: number, mes: number): Promise<EstadoAccion> {
+  if (!(await sesionPlataforma())) return SOLO_PLATAFORMA;
 
-  await marcarUsoFacturado(tenantId, anio, mes);
+  try {
+    await marcarUsoFacturado(tenantId, anio, mes);
+  } catch (error) {
+    return { error: mensajeError(error, "No se pudo marcar como facturado") };
+  }
   revalidatePath("/admin/facturacion");
+  return {};
 }

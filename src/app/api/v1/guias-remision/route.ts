@@ -5,8 +5,9 @@ import { autenticarApiRequest } from "@/server/auth/apiAuth";
 import { respuestaError } from "@/lib/api/respuestaError";
 import { prisma } from "@/server/db/client";
 import { crearGuiaRemision } from "@/server/guiasRemision/crearGuiaRemision";
-import { firmarGuiaRemision } from "@/server/guiasRemision/firmarGuiaRemision";
-import { enviarGuiaRemision } from "@/server/guiasRemision/enviarGuiaRemision";
+import { emitirGuiaRemision } from "@/server/guiasRemision/emitirGuiaRemision";
+import { leerLimite } from "@/lib/api/limite";
+import { fechaPeruDesdeIso } from "@/lib/fechaPeru";
 
 const direccionSchema = z.object({ ubigeo: z.string().min(1), direccion: z.string().min(1) });
 const personaSchema = z.object({ tipoDoc: z.string().min(1), numDoc: z.string().min(1), razonSocial: z.string().min(1) });
@@ -26,7 +27,7 @@ const bodySchema = z.object({
   pesoBrutoTotal: z.number().positive(),
   pesoBrutoUnidadMedida: z.string().default("KGM"),
   numeroBultos: z.number().int().positive().optional(),
-  fechaInicioTraslado: z.coerce.date(),
+  fechaInicioTraslado: z.string().transform(fechaPeruDesdeIso).pipe(z.date()),
   partida: direccionSchema,
   llegada: direccionSchema,
   transportista: z.object({ tipoDoc: z.string().min(1), numDoc: z.string().min(1), razonSocial: z.string().min(1) }).optional(),
@@ -81,8 +82,7 @@ export async function POST(request: Request) {
     const guiaRemisionId = resultado.id;
 
     try {
-      await firmarGuiaRemision(guiaRemisionId);
-      const enviada = await enviarGuiaRemision(guiaRemisionId);
+      const enviada = await emitirGuiaRemision(guiaRemisionId);
       return NextResponse.json(serializar(enviada), { status: 201 });
     } catch (error) {
       const actual = await prisma.guiaRemision.findUniqueOrThrow({ where: { id: guiaRemisionId } });
@@ -122,8 +122,7 @@ export async function GET(request: Request) {
   try {
     const emisor = await autenticarApiRequest(request);
 
-    const url = new URL(request.url);
-    const limit = Math.min(Math.max(Number(url.searchParams.get("limit") ?? 20), 1), 100);
+    const limit = leerLimite(request.url);
 
     const guias = await prisma.guiaRemision.findMany({
       where: { emisorId: emisor.id },

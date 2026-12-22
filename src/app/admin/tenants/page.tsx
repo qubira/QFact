@@ -1,109 +1,157 @@
+import type { Metadata } from "next";
 import Link from "next/link";
+import { Plus, Store } from "lucide-react";
+import { exigirPlataforma } from "@/lib/auth/plataforma";
 import { listarTenantsConDetalle } from "@/server/tenants/tenants";
 import { listarPlanes } from "@/server/billing/planes";
-import { SuspenderTenantButton } from "./SuspenderTenantButton";
-import { AsignarPlanForm } from "./AsignarPlanForm";
-import { CrearUsuarioForm } from "./CrearUsuarioForm";
-import { ResetPasswordButton } from "./ResetPasswordButton";
-import { ToggleUsuarioActivoButton } from "./ToggleUsuarioActivoButton";
+import { CampoRol } from "@/components/CampoRol";
+import { FormAccion } from "@/components/formulario";
+import { TablaUsuarios } from "@/components/TablaUsuarios";
+import { Campo, Chip, Encabezado, Panel, Vacio } from "@/components/ui";
+import {
+  alternarActivoUsuarioAction,
+  asignarPlanAction,
+  cambiarEstadoTenantAction,
+  crearUsuarioTenantAction,
+  resetearPasswordAction,
+} from "./actions";
+
+export const metadata: Metadata = { title: "Clientes" };
 
 export default async function TenantsAdminPage() {
+  await exigirPlataforma();
   const [tenants, planes] = await Promise.all([listarTenantsConDetalle(), listarPlanes()]);
-  const planesActivos = planes.filter((plan) => plan.activo);
+  const nuevo = (
+    <Link href="/admin/tenants/nuevo" className="btn btn-primario">
+      <Plus aria-hidden />
+      Nuevo cliente
+    </Link>
+  );
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-lg font-semibold text-gray-900">Tenants</h1>
-          <p className="text-sm text-gray-500">Estado de cuenta, plan asignado y usuarios de cada tenant</p>
-        </div>
-        <Link
-          href="/admin/tenants/nuevo"
-          className="rounded-md bg-gray-900 px-3 py-2 text-sm font-medium text-white"
-        >
-          + Nuevo cliente
-        </Link>
-      </div>
+    <>
+      <Encabezado titulo="Clientes" descripcion="Su plan, sus RUC y las personas que entran al panel." acciones={nuevo} />
 
       {tenants.map((tenant) => {
-        const suscripcionActiva = tenant.suscripciones[0] ?? null;
+        const suscripcion = tenant.suscripciones[0] ?? null;
+        const activo = tenant.estado === "ACTIVO";
+        // El plan actual sigue en la lista aunque ya no se ofrezca a otros.
+        const opciones = planes.filter((p) => p.activo || p.id === suscripcion?.planId);
 
         return (
-          <section key={tenant.id} className="rounded-lg border border-gray-200 bg-white p-4">
-            <div className="mb-3 flex items-center justify-between">
-              <div>
-                <p className="text-sm font-semibold text-gray-900">{tenant.nombreComercial}</p>
-                <p className="text-xs text-gray-500">{tenant.emailContacto}</p>
-              </div>
-              <div className="flex items-center gap-3">
-                <span
-                  className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${
-                    tenant.estado === "ACTIVO" ? "bg-green-100 text-green-700" : "bg-red-100 text-red-700"
-                  }`}
-                >
-                  {tenant.estado}
-                </span>
-                <Link
-                  href={`/admin/tenants/${tenant.id}/nuevo-emisor`}
-                  className="text-xs text-gray-500 underline hover:text-gray-900"
-                >
-                  + Agregar RUC
+          <Panel
+            key={tenant.id}
+            titulo={
+              <span className="flex flex-wrap items-center gap-2">
+                {tenant.nombreComercial}
+                <Chip tono={activo ? "ok" : "error"}>{activo ? "Activo" : "Suspendido"}</Chip>
+              </span>
+            }
+            descripcion={tenant.emailContacto}
+            acciones={
+              <>
+                <Link href={`/admin/tenants/${tenant.id}/nuevo-emisor`} className="btn btn-secundario btn-chico">
+                  <Plus aria-hidden />
+                  Agregar RUC
                 </Link>
-                <SuspenderTenantButton tenantId={tenant.id} estado={tenant.estado} />
-              </div>
-            </div>
-
-            <div className="mb-4 flex items-center gap-3 text-sm">
-              <span className="w-28 text-gray-700">Plan</span>
-              <span className="text-gray-500">{suscripcionActiva?.plan.nombre ?? "Sin plan asignado"}</span>
-              <AsignarPlanForm
-                tenantId={tenant.id}
-                planes={planesActivos.map((plan) => ({ id: plan.id, nombre: plan.nombre }))}
-                planActualId={suscripcionActiva?.planId ?? null}
-              />
-            </div>
-
-            <div className="mb-4 flex items-start gap-3 text-sm">
-              <span className="w-28 shrink-0 text-gray-700">Emisores</span>
-              <div className="text-gray-500">
-                {tenant.emisores.length === 0
-                  ? "Sin emisores todavía"
-                  : tenant.emisores.map((e) => (
-                      <div key={e.id}>
-                        {e.ruc} — {e.razonSocial} ({e.ambienteSunat})
-                      </div>
+                <FormAccion
+                  accion={cambiarEstadoTenantAction.bind(null, tenant.id, activo ? "SUSPENDIDO" : "ACTIVO")}
+                  boton={activo ? "Suspender" : "Reactivar"}
+                  enviando="Guardando…"
+                  claseBoton={activo ? "btn-peligro btn-chico" : "btn-primario btn-chico"}
+                  confirmar={
+                    activo
+                      ? {
+                          titulo: `¿Suspender a ${tenant.nombreComercial}?`,
+                          mensaje: "No podrá emitir comprobantes hasta que lo reactives. Sí podrá consultar los suyos.",
+                          boton: "Suspender",
+                          peligro: true,
+                        }
+                      : undefined
+                  }
+                />
+              </>
+            }
+            sinRelleno
+          >
+            <div className="grid gap-6 p-5 sm:grid-cols-2">
+              <FormAccion
+                key={suscripcion?.id}
+                accion={asignarPlanAction.bind(null, tenant.id)}
+                boton={suscripcion ? "Cambiar" : "Asignar"}
+                enviando="Guardando…"
+                claseBoton="btn-secundario"
+                className="flex items-end gap-2"
+              >
+                <Campo etiqueta="Plan" className="flex-1">
+                  <select name="planId" defaultValue={suscripcion?.planId ?? ""} required className="control">
+                    <option value="" disabled>
+                      Sin plan
+                    </option>
+                    {opciones.map((plan) => (
+                      <option key={plan.id} value={plan.id}>
+                        {plan.nombre}
+                      </option>
                     ))}
+                  </select>
+                </Campo>
+              </FormAccion>
+              <div>
+                <p className="etiqueta">RUC</p>
+                {tenant.emisores.length === 0 ? (
+                  <p className="text-tinta-suave">Sin emisores todavía</p>
+                ) : (
+                  <ul className="space-y-1.5">
+                    {tenant.emisores.map((e) => (
+                      <li key={e.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="cifra font-semibold">{e.ruc}</span>
+                        {e.razonSocial}
+                        <Chip tono={e.ambienteSunat === "PRODUCCION" ? "ok" : "aviso"}>
+                          {e.ambienteSunat === "PRODUCCION" ? "Producción" : "Pruebas"}
+                        </Chip>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             </div>
 
-            <div className="border-t border-gray-100 pt-3">
-              <p className="mb-2 text-xs font-medium text-gray-500">Usuarios</p>
-              <ul className="mb-3 space-y-2 text-sm">
-                {tenant.usuarios.map((usuario) => (
-                  <li key={usuario.id} className="flex flex-wrap items-center gap-2">
-                    <span className="text-gray-900">{usuario.email}</span>
-                    <span className="text-xs text-gray-400">{usuario.rol}</span>
-                    <span
-                      className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${
-                        usuario.activo ? "bg-green-100 text-green-700" : "bg-gray-100 text-gray-500"
-                      }`}
-                    >
-                      {usuario.activo ? "ACTIVO" : "INACTIVO"}
-                    </span>
-                    <ResetPasswordButton userId={usuario.id} tenantId={tenant.id} />
-                    <ToggleUsuarioActivoButton userId={usuario.id} tenantId={tenant.id} activo={usuario.activo} />
-                  </li>
-                ))}
-                {tenant.usuarios.length === 0 && <li className="text-xs text-gray-400">Sin usuarios todavía.</li>}
-              </ul>
-              <CrearUsuarioForm tenantId={tenant.id} />
-            </div>
-          </section>
+            {tenant.usuarios.length > 0 && (
+              <div className="border-t border-linea">
+                <TablaUsuarios
+                  usuarios={tenant.usuarios}
+                  resetear={(id) => resetearPasswordAction.bind(null, id, tenant.id)}
+                  alternar={(id, valor) => alternarActivoUsuarioAction.bind(null, id, tenant.id, valor)}
+                />
+              </div>
+            )}
+
+            <details className="border-t border-linea px-5 py-4">
+              <summary className="enlace w-fit">Agregar usuario</summary>
+              <div className="mt-4">
+                <FormAccion
+                  accion={crearUsuarioTenantAction.bind(null, tenant.id)}
+                  boton="Crear usuario"
+                  enviando="Creando…"
+                  className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
+                  limpiar
+                >
+                  <Campo etiqueta="Email">
+                    <input name="email" type="email" required autoComplete="off" className="control" />
+                  </Campo>
+                  <CampoRol />
+                </FormAccion>
+              </div>
+            </details>
+          </Panel>
         );
       })}
 
-      {tenants.length === 0 && <p className="text-sm text-gray-400">No hay tenants registrados.</p>}
-    </div>
+      {tenants.length === 0 && (
+        <Panel sinRelleno>
+          <Vacio icono={<Store aria-hidden />} titulo="Todavía no hay clientes" accion={nuevo} />
+        </Panel>
+      )}
+    </>
   );
 }

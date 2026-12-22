@@ -10,8 +10,18 @@ export class SunatSoapFaultError extends Error {
     public readonly faultCode: string,
     faultString: string,
   ) {
-    super(`SUNAT devolvió un SOAP Fault (${faultCode}): ${faultString}`);
+    super(`SUNAT respondió con el error ${/\d+\s*$/.exec(faultCode)?.[0] ?? faultCode}: ${faultString}`);
     this.name = "SunatSoapFaultError";
+  }
+
+  // Los códigos 0100-0999 son fallas de acceso o del servicio (clave SOL mal
+  // escrita, usuario sin perfil, sistema no disponible): SUNAT no evaluó el
+  // comprobante, así que se puede reenviar el mismo número una vez resuelto.
+  // De 1000 en adelante el problema es el documento.
+  get esReintentable(): boolean {
+    const codigo = /(\d+)\s*$/.exec(this.faultCode)?.[1];
+    if (!codigo) return /server/i.test(this.faultCode);
+    return Number(codigo) < 1000;
   }
 }
 

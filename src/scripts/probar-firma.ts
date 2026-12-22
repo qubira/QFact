@@ -28,8 +28,6 @@ async function main() {
     pfx: readFileSync(rutaPfx),
     password: PASSWORD_PRUEBA,
     entidadCertificadora: "QUBIRA TEST (autofirmado, no válido para SUNAT)",
-    fechaEmision: new Date(),
-    fechaVencimiento: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
   });
   console.log("Certificado de prueba registrado (cifrado) para el emisor.");
 

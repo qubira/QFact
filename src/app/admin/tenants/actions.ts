@@ -1,7 +1,9 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { obtenerSesionActual } from "@/lib/auth/sesionActual";
+import { sesionPlataforma, SOLO_PLATAFORMA } from "@/lib/auth/plataforma";
+import type { EstadoAccion } from "@/lib/estadoAccion";
+import { mensajeError } from "@/lib/mensajeError";
 import { cambiarEstadoTenant, asignarPlanATenant } from "@/server/tenants/tenants";
 import {
   crearUsuarioTenant,
@@ -9,41 +11,42 @@ import {
   alternarActivoUsuario,
   type RolAsignableEnTenant,
 } from "@/server/tenants/usuarios";
-import type { EstadoTenant } from "@/generated/prisma/client";
+import type { EstadoTenant } from "@/generated/prisma/enums";
 
-async function exigirPlatformAdmin() {
-  const sesion = await obtenerSesionActual();
-  if (sesion?.rol !== "PLATFORM_ADMIN") {
-    throw new Error("No autorizado");
+export async function cambiarEstadoTenantAction(tenantId: string, estado: EstadoTenant): Promise<EstadoAccion> {
+  if (!(await sesionPlataforma())) return SOLO_PLATAFORMA;
+  try {
+    await cambiarEstadoTenant(tenantId, estado);
+  } catch (error) {
+    return { error: mensajeError(error, "No se pudo cambiar el estado del cliente") };
   }
-}
-
-export async function cambiarEstadoTenantAction(tenantId: string, estado: EstadoTenant): Promise<void> {
-  await exigirPlatformAdmin();
-  await cambiarEstadoTenant(tenantId, estado);
   revalidatePath("/admin/tenants");
+  return {};
 }
 
-export async function asignarPlanAction(tenantId: string, formData: FormData): Promise<void> {
-  await exigirPlatformAdmin();
+export async function asignarPlanAction(
+  tenantId: string,
+  _previo: EstadoAccion,
+  formData: FormData,
+): Promise<EstadoAccion> {
+  if (!(await sesionPlataforma())) return SOLO_PLATAFORMA;
   const planId = String(formData.get("planId") ?? "");
-  if (!planId) throw new Error("Selecciona un plan");
-  await asignarPlanATenant(tenantId, planId);
+  if (!planId) return { error: "Elige un plan" };
+  try {
+    await asignarPlanATenant(tenantId, planId);
+  } catch (error) {
+    return { error: mensajeError(error, "No se pudo asignar el plan") };
+  }
   revalidatePath("/admin/tenants");
-}
-
-export interface CrearUsuarioState {
-  error?: string;
-  passwordTemporal?: string;
-  email?: string;
+  return { ok: "Plan asignado." };
 }
 
 export async function crearUsuarioTenantAction(
   tenantId: string,
-  _prevState: CrearUsuarioState,
+  _previo: EstadoAccion,
   formData: FormData,
-): Promise<CrearUsuarioState> {
-  await exigirPlatformAdmin();
+): Promise<EstadoAccion> {
+  if (!(await sesionPlataforma())) return SOLO_PLATAFORMA;
 
   const email = String(formData.get("email") ?? "").trim();
   const rol = String(formData.get("rol") ?? "") as RolAsignableEnTenant;
@@ -54,35 +57,34 @@ export async function crearUsuarioTenantAction(
   try {
     const usuario = await crearUsuarioTenant({ tenantId, email, rol });
     revalidatePath("/admin/tenants");
-    return { passwordTemporal: usuario.passwordTemporal, email: usuario.email };
+    return { secreto: { titulo: `Contraseña temporal de ${usuario.email}`, valor: usuario.passwordTemporal } };
   } catch {
-    return { error: "No se pudo crear el usuario (¿el email ya existe?)" };
+    return { error: "No se pudo crear el usuario. Revisa si ese email ya está registrado." };
   }
 }
 
-export interface ResetPasswordState {
-  error?: string;
-  passwordTemporal?: string;
+export async function resetearPasswordAction(userId: string, tenantId: string): Promise<EstadoAccion> {
+  if (!(await sesionPlataforma())) return SOLO_PLATAFORMA;
+  try {
+    const valor = await resetearPasswordUsuario(userId, tenantId);
+    revalidatePath("/admin/tenants");
+    return { secreto: { titulo: "Nueva contraseña temporal", valor } };
+  } catch (error) {
+    return { error: mensajeError(error, "No se pudo restablecer la contraseña") };
+  }
 }
 
-export async function resetearPasswordAction(
+export async function alternarActivoUsuarioAction(
   userId: string,
   tenantId: string,
-  _prevState: ResetPasswordState,
-): Promise<ResetPasswordState> {
-  void _prevState; // requerido por la firma de useActionState, no se usa
-  await exigirPlatformAdmin();
+  activo: boolean,
+): Promise<EstadoAccion> {
+  if (!(await sesionPlataforma())) return SOLO_PLATAFORMA;
   try {
-    const passwordTemporal = await resetearPasswordUsuario(userId, tenantId);
-    revalidatePath("/admin/tenants");
-    return { passwordTemporal };
+    await alternarActivoUsuario(userId, tenantId, activo);
   } catch (error) {
-    return { error: error instanceof Error ? error.message : "No se pudo resetear la contraseña" };
+    return { error: mensajeError(error, "No se pudo actualizar el usuario") };
   }
-}
-
-export async function alternarActivoUsuarioAction(userId: string, tenantId: string, activo: boolean): Promise<void> {
-  await exigirPlatformAdmin();
-  await alternarActivoUsuario(userId, tenantId, activo);
   revalidatePath("/admin/tenants");
+  return {};
 }

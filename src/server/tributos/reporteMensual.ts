@@ -249,7 +249,12 @@ export async function obtenerReporteTributarioMensual(
 }
 
 function escaparCsv(valor: string | number): string {
-  const texto = String(valor);
+  let texto = String(valor);
+  // Un cliente llamado "=HYPERLINK(...)" se ejecutaría como fórmula al abrir el
+  // CSV en Excel. Los montos negativos son números, no texto: quedan igual.
+  if (/^[=+\-@\t\r]/.test(texto) && !/^-?\d+(\.\d+)?$/.test(texto) && texto !== "-") {
+    texto = `'${texto}`;
+  }
   if (texto.includes(",") || texto.includes('"') || texto.includes("\n")) {
     return `"${texto.replace(/"/g, '""')}"`;
   }

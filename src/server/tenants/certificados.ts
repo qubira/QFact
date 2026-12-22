@@ -1,4 +1,5 @@
 import { prisma } from "@/server/db/client";
+import { formatearFechaPeru } from "@/lib/fechaPeru";
 import { cifrarSecreto, descifrarSecreto, descifrarSecretoUtf8 } from "./crypto";
 import { parsearPfx, type CertificadoParseado } from "@/server/sunat/signing/parsePfx";
 
@@ -6,16 +7,20 @@ export interface RegistrarCertificadoInput {
   emisorId: string;
   pfx: Buffer;
   password: string;
-  entidadCertificadora: string;
-  fechaEmision: Date;
-  fechaVencimiento: Date;
+  // Si no se indica, se toma el emisor que figura en el propio certificado.
+  entidadCertificadora?: string;
 }
 
 // Cifra y guarda un certificado nuevo, desactivando el anterior (se conserva
 // histórico: EmisorCertificado no se borra, solo se marca activo=false).
 export async function registrarCertificado(input: RegistrarCertificadoInput) {
   // Falla rápido si el .pfx/contraseña no son válidos, antes de persistir nada.
-  parsearPfx(input.pfx, input.password);
+  // La vigencia se lee del propio certificado: tipeada a mano podía no
+  // coincidir, y el panel daba por vigente uno que SUNAT ya rechazaba.
+  const certificado = parsearPfx(input.pfx, input.password);
+  if (certificado.validoHasta < new Date()) {
+    throw new Error(`Ese certificado venció el ${formatearFechaPeru(certificado.validoHasta)}. Sube uno vigente.`);
+  }
 
   const pfxCifrado = cifrarSecreto(input.pfx);
   const passwordCifrada = cifrarSecreto(input.password);
@@ -32,9 +37,9 @@ export async function registrarCertificado(input: RegistrarCertificadoInput) {
         pfxCifrado: pfxCifrado.ciphertext,
         passwordCifrada: passwordCifrada.ciphertext,
         keyVersion: pfxCifrado.keyVersion,
-        entidadCertificadora: input.entidadCertificadora,
-        fechaEmision: input.fechaEmision,
-        fechaVencimiento: input.fechaVencimiento,
+        entidadCertificadora: input.entidadCertificadora || certificado.emisor || "No especificada",
+        fechaEmision: certificado.validoDesde,
+        fechaVencimiento: certificado.validoHasta,
         activo: true,
       },
     });
@@ -67,7 +72,7 @@ export async function obtenerCertificadoParaFirma(emisorId: string): Promise<Cer
   }
 
   if (registro.fechaVencimiento < new Date()) {
-    throw new Error(`El certificado digital del emisor ${emisorId} venció el ${registro.fechaVencimiento.toISOString()}`);
+    throw new Error(`El certificado digital del emisor ${emisorId} venció el ${formatearFechaPeru(registro.fechaVencimiento)}`);
   }
 
   const pfx = descifrarSecreto(registro.pfxCifrado, registro.keyVersion);

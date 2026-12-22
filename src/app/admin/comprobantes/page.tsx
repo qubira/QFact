@@ -1,101 +1,115 @@
+import type { Metadata } from "next";
+import { CircleCheck } from "lucide-react";
+import type { EstadoComprobante } from "@/generated/prisma/enums";
+import { exigirPlataforma } from "@/lib/auth/plataforma";
+import { NOMBRE_TIPO } from "@/lib/etiquetas";
+import { fecha, fechaHora } from "@/lib/formato";
 import { listarComprobantesProblematicosGlobal } from "@/server/comprobantes/listar";
 import { listarGuiasRemisionProblematicasGlobal } from "@/server/guiasRemision/listar";
-import { formatearFechaPeru } from "@/lib/fechaPeru";
-import { EstadoBadge } from "@/app/dashboard/EstadoBadge";
-import type { EstadoComprobante } from "@/generated/prisma/client";
+import { Encabezado, EstadoChip, Panel, Tabla, Vacio } from "@/components/ui";
+
+export const metadata: Metadata = { title: "Con problemas" };
 
 interface FilaProblema {
   id: string;
-  tipo: "Comprobante" | "Guía de Remisión";
-  tenant: string;
+  tipo: string;
+  cuenta: string;
   ruc: string;
-  etiqueta: string;
+  numero: string;
+  cliente: string;
   fechaEmision: Date;
   estado: EstadoComprobante;
-  respuestaSunat: string;
+  respuesta: string;
   updatedAt: Date;
 }
 
+function respuestaSunat(d: { cdrCodigoRespuesta: string | null; cdrDescripcion: string | null; ticket: string | null }) {
+  if (d.cdrCodigoRespuesta) return `${d.cdrCodigoRespuesta}: ${d.cdrDescripcion ?? ""}`;
+  return d.ticket ? `Sin respuesta, ticket ${d.ticket}` : "Sin respuesta";
+}
+
 export default async function ComprobantesAdminPage() {
+  await exigirPlataforma();
   const [comprobantes, guias] = await Promise.all([
     listarComprobantesProblematicosGlobal(),
     listarGuiasRemisionProblematicasGlobal(),
   ]);
 
   const filas: FilaProblema[] = [
-    ...comprobantes.map((c): FilaProblema => ({
+    ...comprobantes.map((c) => ({
       id: c.id,
-      tipo: "Comprobante",
-      tenant: c.emisor.tenant.nombreComercial,
+      tipo: NOMBRE_TIPO[c.tipoComprobante],
+      cuenta: c.emisor.tenant.nombreComercial,
       ruc: c.emisor.ruc,
-      etiqueta: `${c.serie}-${c.correlativo} · ${c.clienteRazonSocial}`,
+      numero: `${c.serie}-${c.correlativo}`,
+      cliente: c.clienteRazonSocial,
       fechaEmision: c.fechaEmision,
       estado: c.estado,
-      respuestaSunat: c.cdrCodigoRespuesta ? `${c.cdrCodigoRespuesta} — ${c.cdrDescripcion}` : "—",
+      respuesta: respuestaSunat(c),
       updatedAt: c.updatedAt,
     })),
-    ...guias.map((g): FilaProblema => ({
+    ...guias.map((g) => ({
       id: g.id,
-      tipo: "Guía de Remisión",
-      tenant: g.emisor.tenant.nombreComercial,
+      tipo: NOMBRE_TIPO.GUIA_REMISION_REMITENTE,
+      cuenta: g.emisor.tenant.nombreComercial,
       ruc: g.emisor.ruc,
-      etiqueta: `${g.serie}-${g.correlativo} · ${g.destinatarioRazonSocial}`,
+      numero: `${g.serie}-${g.correlativo}`,
+      cliente: g.destinatarioRazonSocial,
       fechaEmision: g.fechaEmision,
       estado: g.estado,
-      respuestaSunat: g.cdrCodigoRespuesta ? `${g.cdrCodigoRespuesta} — ${g.cdrDescripcion}` : g.ticket ? `ticket ${g.ticket}` : "—",
+      respuesta: respuestaSunat(g),
       updatedAt: g.updatedAt,
     })),
   ].sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-lg font-semibold text-gray-900">Comprobantes con problemas</h1>
-        <p className="text-sm text-gray-500">
-          Rechazados, observados por SUNAT, o atascados más de una hora en ENVIADO/FIRMADO — de todos los tenants,
-          comprobantes de pago y Guías de Remisión.
-        </p>
-      </div>
-
-      <div className="overflow-hidden rounded-lg border border-gray-200 bg-white">
-        <table className="min-w-full divide-y divide-gray-200 text-sm">
-          <thead className="bg-gray-50">
-            <tr>
-              <th className="px-4 py-2 text-left font-medium text-gray-500">Tipo</th>
-              <th className="px-4 py-2 text-left font-medium text-gray-500">Tenant</th>
-              <th className="px-4 py-2 text-left font-medium text-gray-500">Emisor</th>
-              <th className="px-4 py-2 text-left font-medium text-gray-500">Documento</th>
-              <th className="px-4 py-2 text-left font-medium text-gray-500">Fecha emisión</th>
-              <th className="px-4 py-2 text-left font-medium text-gray-500">Estado</th>
-              <th className="px-4 py-2 text-left font-medium text-gray-500">Respuesta SUNAT</th>
-              <th className="px-4 py-2 text-left font-medium text-gray-500">Actualizado</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-100">
-            {filas.map((f) => (
-              <tr key={`${f.tipo}-${f.id}`}>
-                <td className="px-4 py-2 text-gray-500">{f.tipo}</td>
-                <td className="px-4 py-2 text-gray-900">{f.tenant}</td>
-                <td className="px-4 py-2 text-gray-700">{f.ruc}</td>
-                <td className="px-4 py-2 text-gray-700">{f.etiqueta}</td>
-                <td className="px-4 py-2 text-gray-700">{formatearFechaPeru(f.fechaEmision)}</td>
-                <td className="px-4 py-2">
-                  <EstadoBadge estado={f.estado} />
-                </td>
-                <td className="px-4 py-2 text-gray-700">{f.respuestaSunat}</td>
-                <td className="px-4 py-2 text-gray-500">{f.updatedAt.toISOString()}</td>
-              </tr>
-            ))}
-            {filas.length === 0 && (
+    <>
+      <Encabezado
+        titulo="Comprobantes con problemas"
+        descripcion="De todos los clientes: rechazados u observados por SUNAT, y los que llevan más de una hora sin respuesta."
+      />
+      <Panel sinRelleno>
+        {filas.length === 0 ? (
+          <Vacio icono={<CircleCheck aria-hidden />} titulo="Nada pendiente">
+            Ningún cliente tiene comprobantes o guías con problemas.
+          </Vacio>
+        ) : (
+          <Tabla etiqueta="Comprobantes con problemas">
+            <thead>
               <tr>
-                <td colSpan={8} className="px-4 py-8 text-center text-gray-400">
-                  Sin comprobantes o guías con problemas ahora mismo.
-                </td>
+                <th>Documento</th>
+                <th>Cliente de QUBIRA</th>
+                <th>Emitido a</th>
+                <th>Estado</th>
+                <th>Respuesta de SUNAT</th>
+                <th>Último cambio</th>
               </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-    </div>
+            </thead>
+            <tbody>
+              {filas.map((f) => (
+                <tr key={f.id}>
+                  <td className="whitespace-nowrap">
+                    <span className="cifra font-semibold">{f.numero}</span>
+                    <span className="cifra block text-xs text-tinta-suave">
+                      {f.tipo}, {fecha(f.fechaEmision)}
+                    </span>
+                  </td>
+                  <td className="min-w-36">
+                    {f.cuenta}
+                    <span className="cifra block text-xs text-tinta-suave">RUC {f.ruc}</span>
+                  </td>
+                  <td className="min-w-36">{f.cliente}</td>
+                  <td>
+                    <EstadoChip estado={f.estado} />
+                  </td>
+                  <td className="min-w-64 [overflow-wrap:anywhere]">{f.respuesta}</td>
+                  <td className="cifra whitespace-nowrap text-tinta-suave">{fechaHora(f.updatedAt)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </Tabla>
+        )}
+      </Panel>
+    </>
   );
 }

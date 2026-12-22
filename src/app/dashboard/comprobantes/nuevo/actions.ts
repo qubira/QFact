@@ -1,22 +1,19 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { obtenerSesionActual } from "@/lib/auth/sesionActual";
-import { obtenerEmisorActual } from "@/lib/auth/emisorActual";
+import { autorizarEmisor } from "@/lib/auth/permisos";
+import type { EstadoAccion } from "@/lib/estadoAccion";
+import { NOMBRE_TIPO } from "@/lib/etiquetas";
+import { mensajeError } from "@/lib/mensajeError";
 import { prisma } from "@/server/db/client";
 import {
   crearComprobante,
   resolverSerieParaComprobante,
   type CrearComprobanteInput,
 } from "@/server/comprobantes/crearComprobante";
-import { firmarComprobante } from "@/server/comprobantes/firmarComprobante";
-import { enviarComprobante } from "@/server/comprobantes/enviarComprobante";
+import { emitirComprobante } from "@/server/comprobantes/emitirComprobante";
 import { EstadoComprobante, TipoComprobante } from "@/generated/prisma/client";
 import { REGIMENES_TRIBUTARIOS } from "@/server/sunat/regimenes";
-
-export interface CrearComprobanteState {
-  error?: string;
-}
 
 interface ItemFormulario {
   descripcion: string;
@@ -32,18 +29,11 @@ interface CuotaFormulario {
 }
 
 export async function crearComprobanteAction(
-  _prevState: CrearComprobanteState,
+  _prevState: EstadoAccion,
   formData: FormData,
-): Promise<CrearComprobanteState> {
-  const sesion = await obtenerSesionActual();
-  if (!sesion?.tenantId) {
-    return { error: "Sesión inválida" };
-  }
-
-  const emisor = await obtenerEmisorActual(sesion.tenantId);
-  if (!emisor) {
-    return { error: "No hay un emisor registrado para tu cuenta" };
-  }
+): Promise<EstadoAccion> {
+  const { error: rechazo, emisor } = await autorizarEmisor();
+  if (!emisor) return { error: rechazo };
 
   const tipoComprobante = String(formData.get("tipoComprobante")) as CrearComprobanteInput["tipoComprobante"];
   const serieSeleccionada = String(formData.get("serie") ?? "").trim() || undefined;
@@ -100,7 +90,7 @@ export async function crearComprobanteAction(
   );
   if (!serie) {
     return {
-      error: `El emisor no tiene una serie activa compatible para ${tipoComprobante}. Revisa la sección Emisor › Series.`,
+      error: `El emisor no tiene una serie activa compatible para ${NOMBRE_TIPO[tipoComprobante] ?? "ese tipo"}. Revisa Emisor › Series.`,
     };
   }
 
@@ -129,14 +119,14 @@ export async function crearComprobanteAction(
     });
     comprobanteId = resultado.comprobante.id;
   } catch (error) {
-    return { error: error instanceof Error ? error.message : "Error al crear el comprobante" };
+    return { error: mensajeError(error, "No se pudo crear el comprobante") };
   }
 
   try {
-    await firmarComprobante(comprobanteId);
-    await enviarComprobante(comprobanteId);
+    await emitirComprobante(comprobanteId);
   } catch {
-    redirect(`/dashboard/comprobantes/${comprobanteId}`);
+    // El comprobante ya existe con su correlativo; el motivo quedó en la
+    // bitácora y su detalle lo muestra junto al botón para reintentar.
   }
 
   redirect(`/dashboard/comprobantes/${comprobanteId}`);

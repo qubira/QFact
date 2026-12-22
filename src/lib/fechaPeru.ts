@@ -32,6 +32,13 @@ export function formatearHoraPeru(fecha: Date): string {
   return `${horas}:${minutos}:${segundos}`;
 }
 
+// "YYYY-MM-DD" (lo que manda un <input type="date"> o la API) → ese mismo día
+// en hora Perú. `new Date("2026-08-07")` lo toma como medianoche UTC, que en
+// Perú todavía es el 6: la guía salía con la fecha de traslado un día antes.
+export function fechaPeruDesdeIso(texto: string): Date {
+  return new Date(/^\d{4}-\d{2}-\d{2}$/.test(texto) ? `${texto}T00:00:00-05:00` : texto);
+}
+
 export interface AnioMes {
   anio: number;
   mes: number;

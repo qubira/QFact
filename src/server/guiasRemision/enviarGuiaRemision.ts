@@ -105,16 +105,15 @@ export async function enviarGuiaRemision(guiaRemisionId: string) {
 
   const nombre = nombreArchivo(guia.emisor.ruc, TipoComprobante.GUIA_REMISION_REMITENTE, guia.serie, guia.correlativo);
 
+  let numTicket: string;
   try {
     const zipBuffer = await zipXml(nombre, guia.xmlFirmado);
-    const { numTicket } = await cliente.enviarGuia(nombre, zipBuffer);
+    ({ numTicket } = await cliente.enviarGuia(nombre, zipBuffer));
 
     await prisma.guiaRemision.update({ where: { id: guiaRemisionId }, data: { ticket: numTicket } });
     await prisma.guiaRemisionEvento.create({
       data: { guiaRemisionId, estadoAnterior: EstadoComprobante.ENVIADO, estadoNuevo: EstadoComprobante.ENVIADO, detalle: { origen: "ticket-recibido", numTicket } },
     });
-
-    return await intentarResolverTicket(guiaRemisionId, cliente, numTicket);
   } catch (error) {
     if (error instanceof SunatGreApiError) {
       return prisma.$transaction(async (tx) => {
@@ -148,6 +147,14 @@ export async function enviarGuiaRemision(guiaRemisionId: string) {
       });
     });
     throw error;
+  }
+
+  // Con ticket, SUNAT ya recibió la guía: si falla la consulta, se queda en
+  // ENVIADO para volver a consultar. Regresarla a FIRMADO la enviaría dos veces.
+  try {
+    return await intentarResolverTicket(guiaRemisionId, cliente, numTicket);
+  } catch {
+    return prisma.guiaRemision.findUniqueOrThrow({ where: { id: guiaRemisionId } });
   }
 }
 

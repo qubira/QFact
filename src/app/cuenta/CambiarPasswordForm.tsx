@@ -1,54 +1,43 @@
 "use client";
 
 import { useActionState } from "react";
+import { BotonEnviar, Formulario, MensajeForm } from "@/components/formulario";
+import { Campo } from "@/components/ui";
 import { cambiarPasswordAction, type CambiarPasswordState } from "./actions";
 
 const initialState: CambiarPasswordState = {};
 
-export function CambiarPasswordForm() {
-  const [state, formAction, pending] = useActionState(cambiarPasswordAction, initialState);
+export function CambiarPasswordForm({ email }: { email: string }) {
+  const [state, formAction] = useActionState(cambiarPasswordAction, initialState);
 
   return (
-    <form action={formAction} className="max-w-sm space-y-4">
-      <div>
-        <label className="block text-sm font-medium text-gray-700">Contraseña actual</label>
-        <input
-          name="passwordActual"
-          type="password"
-          required
-          className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm text-gray-900"
-        />
-      </div>
-      <div>
-        <label className="block text-sm font-medium text-gray-700">Nueva contraseña</label>
+    <Formulario accion={formAction} className="max-w-sm space-y-4">
+      <input type="hidden" autoComplete="username" value={email} readOnly />
+      <Campo etiqueta="Contraseña actual">
+        <input name="passwordActual" type="password" autoComplete="current-password" required className="control" />
+      </Campo>
+      <Campo etiqueta="Nueva contraseña" ayuda="Mínimo 8 caracteres.">
         <input
           name="passwordNueva"
           type="password"
+          autoComplete="new-password"
           required
           minLength={8}
-          className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm text-gray-900"
+          className="control"
         />
-      </div>
-      <div>
-        <label className="block text-sm font-medium text-gray-700">Confirmar nueva contraseña</label>
+      </Campo>
+      <Campo etiqueta="Repite la nueva contraseña">
         <input
           name="passwordConfirmar"
           type="password"
+          autoComplete="new-password"
           required
           minLength={8}
-          className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm text-gray-900"
+          className="control"
         />
-      </div>
-
-      {state.error && <p className="text-sm text-red-600">{state.error}</p>}
-
-      <button
-        type="submit"
-        disabled={pending}
-        className="rounded-md bg-gray-900 px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
-      >
-        {pending ? "Guardando..." : "Cambiar contraseña"}
-      </button>
-    </form>
+      </Campo>
+      <MensajeForm error={state.error} />
+      <BotonEnviar enviando="Guardando…">Cambiar contraseña</BotonEnviar>
+    </Formulario>
   );
 }

@@ -7,10 +7,10 @@ import { generarPasswordTemporal } from "./usuarios";
 
 const emisorBaseSchema = z.object({
   ruc: z.string().regex(/^\d{11}$/, "El RUC debe tener 11 dígitos"),
-  razonSocial: z.string().min(1),
+  razonSocial: z.string().min(1, "Escribe la razón social"),
   nombreComercialEmisor: z.string().optional(),
-  ubigeo: z.string().min(1),
-  direccion: z.string().min(1),
+  ubigeo: z.string().regex(/^\d{6}$/, "El ubigeo debe tener 6 dígitos"),
+  direccion: z.string().min(1, "Escribe el domicilio fiscal"),
   regimenTributario: z.nativeEnum(RegimenTributario).default(RegimenTributario.RMT),
   categoriaNrus: z.number().int().min(1).max(2).optional().nullable(),
   coeficienteRenta: z.number().min(0).max(1).optional().nullable(),
@@ -70,9 +70,9 @@ async function crearEmisorConSeriesYHomologacion(
 
 export const altaClienteSchema = z
   .object({
-    nombreComercial: z.string().min(1),
-    emailContacto: z.string().email(),
-    emailUsuarioAdmin: z.string().email(),
+    nombreComercial: z.string().min(1, "Escribe el nombre comercial"),
+    emailContacto: z.string().email("El email de contacto no es válido"),
+    emailUsuarioAdmin: z.string().email("El email del administrador no es válido"),
     ...emisorBaseSchema.shape,
   })
   .superRefine(validarRegimenEnSchema);
@@ -99,7 +99,7 @@ export async function altaClienteNuevo(input: AltaClienteInput): Promise<AltaCli
     const usuarioAdmin = await tx.user.create({
       data: {
         tenantId: tenant.id,
-        email: data.emailUsuarioAdmin,
+        email: data.emailUsuarioAdmin.trim().toLowerCase(),
         passwordHash: hashPassword(passwordTemporal),
         rol: "TENANT_ADMIN",
         debeCambiarPassword: true,

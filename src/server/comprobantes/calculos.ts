@@ -57,10 +57,13 @@ export function calcularTotales(items: ItemInput[]): TotalesCalculados {
   let igvTotal = new Prisma.Decimal(0);
 
   const itemsCalculados = items.map((item): ItemCalculado => {
-    const cantidad = new Prisma.Decimal(item.cantidad);
-    const valorUnitario = new Prisma.Decimal(item.valorUnitario);
+    // Mismas escalas que la base (3 decimales) y el XML (importe de línea a 2):
+    // si se suman importes sin redondear, el total del documento puede no
+    // coincidir con la suma de sus líneas por un céntimo.
+    const cantidad = new Prisma.Decimal(item.cantidad).toDecimalPlaces(3);
+    const valorUnitario = new Prisma.Decimal(item.valorUnitario).toDecimalPlaces(3);
     const codigo = item.tipoAfectacionIgv;
-    const valorVenta = cantidad.mul(valorUnitario);
+    const valorVenta = cantidad.mul(valorUnitario).toDecimalPlaces(2);
 
     if (esOperacionGratuita(codigo)) {
       const igvReferencial = esGratuitaGravada(codigo)

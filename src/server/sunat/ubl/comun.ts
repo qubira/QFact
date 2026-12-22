@@ -38,6 +38,13 @@ export function formatearMonto(valor: string | number): string {
   return Number(valor).toFixed(2);
 }
 
+// Precio o valor unitario: mínimo 2 decimales, pero conserva el tercero que
+// guarda la base. Con 2 fijos, 100 × 0.125 viajaba como 100 × 0.13 y no
+// cuadraba con el importe de la línea.
+export function formatearPrecioUnitario(valor: string | number): string {
+  return Number(valor).toFixed(3).replace(/0$/, "");
+}
+
 // Placeholder para la firma digital — el módulo de firma (siguiente paso)
 // inserta el nodo ds:Signature real dentro de este ExtensionContent.
 export function extensionesUbl() {
@@ -236,7 +243,7 @@ export function pricingLine(moneda: string, item: ComprobanteXmlInput["items"][n
         "cac:AlternativeConditionPrice": {
           "cbc:PriceAmount": {
             "@currencyID": moneda,
-            "#": formatearMonto(gratuita ? item.valorUnitario : item.precioUnitario),
+            "#": formatearPrecioUnitario(gratuita ? item.valorUnitario : item.precioUnitario),
           },
           "cbc:PriceTypeCode": gratuita ? "02" : "01",
         },
@@ -246,7 +253,7 @@ export function pricingLine(moneda: string, item: ComprobanteXmlInput["items"][n
       "cac:Price": {
         "cbc:PriceAmount": {
           "@currencyID": moneda,
-          "#": formatearMonto(gratuita ? "0" : item.valorUnitario),
+          "#": formatearPrecioUnitario(gratuita ? "0" : item.valorUnitario),
         },
       },
     },

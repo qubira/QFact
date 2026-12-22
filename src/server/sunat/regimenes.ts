@@ -359,8 +359,8 @@ export function calcularTributosMensuales(input: CalculoTributosInput): Resultad
       categoriaNrusSugerida: null,
       tasaRentaAplicada: tasaBase,
       etiquetaRenta: supera300Uit
-        ? `Pago a cuenta IR RMT (${(tasaBase * 100).toFixed(2)}% > 300 UIT)`
-        : "Pago a cuenta IR RMT (1.0% <= 300 UIT)",
+        ? `Pago a cuenta de renta (${(tasaBase * 100).toFixed(2)}%)`
+        : "Pago a cuenta de renta (1%)",
       totalTributosEstimados: redondear2(igv + renta),
       porcentajeTopeMensual: null,
       porcentajeTopeAnual: Math.min(100, redondear2((acumuladoAnio / RMT_TOPE_ANUAL_SOLES) * 100)),
@@ -382,8 +382,8 @@ export function calcularTributosMensuales(input: CalculoTributosInput): Resultad
     tasaRentaAplicada: tasaRg,
     etiquetaRenta:
       input.coeficienteRenta && input.coeficienteRenta > RG_TASA_RENTA_BASE
-        ? `Pago a cuenta IR RG (coeficiente ${(tasaRg * 100).toFixed(2)}%)`
-        : "Pago a cuenta IR RG (1.5%)",
+        ? `Pago a cuenta de renta (coeficiente ${(tasaRg * 100).toFixed(2)}%)`
+        : "Pago a cuenta de renta (1.5%)",
     totalTributosEstimados: redondear2(igv + renta),
     porcentajeTopeMensual: null,
     porcentajeTopeAnual: null,

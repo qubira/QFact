@@ -41,7 +41,7 @@ export async function crearUsuarioTenant(input: CrearUsuarioTenantInput): Promis
   const usuario = await prisma.user.create({
     data: {
       tenantId: input.tenantId,
-      email: input.email,
+      email: input.email.toLowerCase(),
       passwordHash: hashPassword(passwordTemporal),
       rol: input.rol,
       debeCambiarPassword: true,

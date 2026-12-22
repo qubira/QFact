@@ -1,9 +1,14 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { obtenerSesionActual } from "@/lib/auth/sesionActual";
 import { listarUsuariosDeTenant } from "@/server/tenants/usuarios";
-import { CrearUsuarioForm } from "./CrearUsuarioForm";
-import { ResetPasswordButton } from "./ResetPasswordButton";
-import { ToggleUsuarioActivoButton } from "./ToggleUsuarioActivoButton";
+import { CampoRol } from "@/components/CampoRol";
+import { FormAccion } from "@/components/formulario";
+import { TablaUsuarios } from "@/components/TablaUsuarios";
+import { Aviso, Campo, Encabezado, Panel } from "@/components/ui";
+import { alternarActivoUsuarioAction, crearUsuarioAction, resetearPasswordAction } from "./actions";
+
+export const metadata: Metadata = { title: "Usuarios" };
 
 export default async function UsuariosPage() {
   const sesion = await obtenerSesionActual();
@@ -12,58 +17,42 @@ export default async function UsuariosPage() {
   }
   if (sesion.rol !== "TENANT_ADMIN") {
     return (
-      <p className="text-sm text-gray-600">
-        Solo un usuario con rol TENANT_ADMIN puede gestionar los usuarios de la cuenta.
-      </p>
+      <>
+        <Encabezado titulo="Usuarios" />
+        <Aviso tono="info" titulo="Solo los administradores gestionan usuarios">
+          Pide a un administrador de la cuenta los cambios que necesites.
+        </Aviso>
+      </>
     );
   }
 
   const usuarios = await listarUsuariosDeTenant(sesion.tenantId);
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-lg font-semibold text-gray-900">Usuarios</h1>
-        <p className="text-sm text-gray-500">Gestiona quién puede acceder al panel de tu cuenta</p>
-      </div>
-
-      <div className="rounded-lg border border-gray-200 bg-white p-4">
-        <CrearUsuarioForm />
-      </div>
-
-      <div className="overflow-hidden rounded-lg border border-gray-200 bg-white">
-        <table className="min-w-full divide-y divide-gray-200 text-sm">
-          <thead className="bg-gray-50">
-            <tr>
-              <th className="px-4 py-2 text-left font-medium text-gray-500">Email</th>
-              <th className="px-4 py-2 text-left font-medium text-gray-500">Rol</th>
-              <th className="px-4 py-2 text-left font-medium text-gray-500">Estado</th>
-              <th className="px-4 py-2" />
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-100">
-            {usuarios.map((usuario) => (
-              <tr key={usuario.id}>
-                <td className="px-4 py-2 text-gray-900">{usuario.email}</td>
-                <td className="px-4 py-2 text-gray-700">{usuario.rol}</td>
-                <td className="px-4 py-2">
-                  <span
-                    className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${
-                      usuario.activo ? "bg-green-100 text-green-700" : "bg-gray-100 text-gray-500"
-                    }`}
-                  >
-                    {usuario.activo ? "ACTIVO" : "INACTIVO"}
-                  </span>
-                </td>
-                <td className="flex items-center gap-3 px-4 py-2">
-                  <ResetPasswordButton userId={usuario.id} />
-                  <ToggleUsuarioActivoButton userId={usuario.id} activo={usuario.activo} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
+    <>
+      <Encabezado titulo="Usuarios" descripcion="Las personas que entran al panel de tu cuenta." />
+      <Panel titulo="Agregar usuario" descripcion="Recibirás una contraseña temporal para entregarle.">
+        <FormAccion
+          accion={crearUsuarioAction}
+          boton="Crear usuario"
+          enviando="Creando…"
+          className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
+          limpiar
+        >
+          <Campo etiqueta="Email">
+            <input name="email" type="email" required autoComplete="off" className="control" />
+          </Campo>
+          <CampoRol />
+        </FormAccion>
+      </Panel>
+      <Panel sinRelleno>
+        <TablaUsuarios
+          usuarios={usuarios}
+          actualId={sesion.userId}
+          resetear={(id) => resetearPasswordAction.bind(null, id)}
+          alternar={(id, activo) => alternarActivoUsuarioAction.bind(null, id, activo)}
+        />
+      </Panel>
+    </>
   );
 }

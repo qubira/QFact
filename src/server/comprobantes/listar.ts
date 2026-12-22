@@ -1,5 +1,5 @@
 import { prisma } from "@/server/db/client";
-import { EstadoComprobante, TipoComprobante } from "@/generated/prisma/client";
+import { EstadoComprobante, Prisma, TipoComprobante } from "@/generated/prisma/client";
 
 // Solo Factura/Boleta ACEPTADOS pueden ser referenciados por una Nota de
 // Crédito/Débito — no tendría sentido afectar algo rechazado o aún sin
@@ -29,10 +29,21 @@ export async function listarComprobantesProblematicosGlobal() {
   });
 }
 
-export async function listarComprobantesReferenciables(emisorId: string) {
+// `incluirId`: el comprobante que el usuario eligió desde su detalle ("Anular
+// con Nota de Crédito") va siempre en la lista, aunque sea más antiguo que los 50 últimos.
+export async function listarComprobantesReferenciables(emisorId: string, incluirId?: string) {
+  const [recientes, elegido] = await Promise.all([
+    consultarReferenciables(emisorId),
+    incluirId ? consultarReferenciables(emisorId, incluirId) : [],
+  ]);
+  return [...elegido.filter((c) => !recientes.some((r) => r.id === c.id)), ...recientes];
+}
+
+async function consultarReferenciables(emisorId: string, id?: string) {
   return prisma.comprobante.findMany({
     where: {
       emisorId,
+      ...(id ? { id } : {}),
       estado: { in: [EstadoComprobante.ACEPTADO, EstadoComprobante.OBSERVADO] },
       tipoComprobante: { in: [TipoComprobante.FACTURA, TipoComprobante.BOLETA] },
     },
@@ -49,4 +60,45 @@ export async function listarComprobantesReferenciables(emisorId: string) {
       moneda: true,
     },
   });
+}
+
+export const COMPROBANTES_POR_PAGINA = 25;
+
+export interface FiltrosComprobantes {
+  tipo?: TipoComprobante;
+  // "PENDIENTES": todo lo que todavía no tiene respuesta de SUNAT.
+  estado?: EstadoComprobante | "PENDIENTES";
+  q?: string;
+  pagina: number;
+}
+
+export async function buscarComprobantes(emisorId: string, { tipo, estado, q, pagina }: FiltrosComprobantes) {
+  // "F001-12" busca ese número exacto; cualquier otro texto, en serie y cliente.
+  const numero = /^([A-Z0-9]{4})\s*-\s*0*(\d{1,8})$/i.exec(q ?? "");
+  const contiene = { contains: q, mode: "insensitive" as const };
+  const where: Prisma.ComprobanteWhereInput = {
+    emisorId,
+    ...(tipo ? { tipoComprobante: tipo } : {}),
+    ...(estado === "PENDIENTES"
+      ? { estado: { in: [EstadoComprobante.BORRADOR, EstadoComprobante.FIRMADO, EstadoComprobante.ENVIADO] } }
+      : estado
+        ? { estado }
+        : {}),
+    ...(numero
+      ? { serie: numero[1].toUpperCase(), correlativo: Number(numero[2]) }
+      : q
+        ? { OR: [{ serie: contiene }, { clienteRazonSocial: contiene }, { clienteNumDoc: contiene }] }
+        : {}),
+  };
+
+  const [total, comprobantes] = await Promise.all([
+    prisma.comprobante.count({ where }),
+    prisma.comprobante.findMany({
+      where,
+      orderBy: { createdAt: "desc" },
+      skip: (pagina - 1) * COMPROBANTES_POR_PAGINA,
+      take: COMPROBANTES_POR_PAGINA,
+    }),
+  ]);
+  return { total, comprobantes, paginas: Math.max(1, Math.ceil(total / COMPROBANTES_POR_PAGINA)) };
 }
